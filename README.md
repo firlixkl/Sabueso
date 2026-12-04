@@ -7,6 +7,11 @@ que solo se enciende mientras busca.
 > **Uso legítimo.** Sabueso solo consulta fuentes abiertas. Una coincidencia no prueba que dos cuentas sean de la
 > misma persona. La responsabilidad sobre la búsqueda y el uso de los resultados es de quien la realiza.
 
+## Interfaz
+
+<img width="2559" height="1285" alt="image" src="https://github.com/user-attachments/assets/0dd30274-ed8e-40ba-bfe3-7dd44303456e" />
+
+
 ## Arranque rápido
 
 Necesitas Docker con el plugin Compose (en Kali: `sudo apt install docker.io docker-compose` y estar en el grupo `docker`).
