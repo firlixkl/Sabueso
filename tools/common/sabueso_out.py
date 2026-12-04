@@ -1,0 +1,82 @@
+"""Utilidades comunes para los adaptadores de herramientas de Sabueso.
+
+Contrato: cada contenedor recibe `<tipo> <valor>` y escribe en stdout UNA línea
+que empieza por MARCA seguida de un JSON:
+
+    {"herramienta": str, "items": [...], "avisos": [...], "error": str|null}
+
+Todo lo demás (salida de la propia herramienta) va a stderr y se guarda como
+registro técnico de la ejecución.
+"""
+import json
+import re
+import subprocess
+import sys
+
+MARCA = "@@SABUESO@@"
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;;.*?\x1b\\|\r")
+
+
+def limpiar(texto: str) -> str:
+    return ANSI.sub("", texto or "")
+
+
+def log(*partes):
+    print(*partes, file=sys.stderr, flush=True)
+
+
+def ejecutar(cmd, timeout=600, cwd=None):
+    """Ejecuta la herramienta y devuelve (codigo, stdout, stderr) ya limpios."""
+    log("$ " + " ".join(cmd))
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           cwd=cwd, errors="replace")
+    except subprocess.TimeoutExpired as e:
+        out = limpiar(e.stdout if isinstance(e.stdout, str) else (e.stdout or b"").decode(errors="replace"))
+        log(out[-4000:])
+        return 124, out, "timeout"
+    out, err = limpiar(p.stdout), limpiar(p.stderr)
+    log(out[-6000:])
+    if err.strip():
+        log(err[-4000:])
+    return p.returncode, out, err
+
+
+def item(tipo, titulo, detalle="", url=None, fuentes=None, publicado_por="",
+         confianza=50, pistas=None, datos=None):
+    """Un hallazgo normalizado.
+
+    tipo: cuenta | registro | filtracion | perfil | dato | busqueda_manual
+    pistas: [{"tipo": "alias|correo|telefono", "valor": str, "motivo": str}]
+    """
+    return {
+        "tipo": tipo,
+        "titulo": titulo,
+        "detalle": detalle,
+        "url": url,
+        "fuentes": [f for f in (fuentes or ([url] if url else [])) if f],
+        "publicado_por": publicado_por,
+        "confianza": max(0, min(100, int(confianza))),
+        "pistas": pistas or [],
+        "datos": datos or {},
+    }
+
+
+def emitir(herramienta, items=None, avisos=None, error=None):
+    sys.stdout.write(MARCA + json.dumps({
+        "herramienta": herramienta,
+        "items": items or [],
+        "avisos": avisos or [],
+        "error": error,
+    }, ensure_ascii=False, default=str) + "\n")
+    sys.stdout.flush()
+
+
+def argumentos(tipos_validos):
+    if len(sys.argv) < 3 or sys.argv[1] not in tipos_validos:
+        emitir("?", error=f"Uso: run.py <{'|'.join(tipos_validos)}> <valor>")
+        sys.exit(2)
+    return sys.argv[1], sys.argv[2].strip()
+
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")

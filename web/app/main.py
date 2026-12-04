@@ -1,0 +1,321 @@
+"""Sabueso · API y web local."""
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import ajustes, analisis, db, informe, runner
+
+ESTATICOS = Path(__file__).resolve().parent.parent / "static"
+app = FastAPI(title="Sabueso", docs_url="/api/docs", redoc_url=None)
+
+
+@app.middleware("http")
+async def sin_cache(request, call_next):
+    r = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.on_event("startup")
+def arrancar():
+    db.con()
+    runner.recuperar_interrumpidas()
+
+
+# ---------- Modelos ----------
+class CasoNuevo(BaseModel):
+    nombre: str
+
+
+class CasoCambio(BaseModel):
+    nombre: str | None = None
+    notas: str | None = None
+
+
+class BusquedaNueva(BaseModel):
+    tipo: str
+    valor: str
+    herramientas: list[str] | None = None
+    origen_hallazgo_id: int | None = None
+
+
+class HallazgoCambio(BaseModel):
+    estado: str | None = None
+    nota: str | None = None
+
+
+class Confirmacion(BaseModel):
+    confirmar: str
+
+
+# ---------- Utilidades ----------
+def _caso(caso_id):
+    c = db.una("SELECT * FROM casos WHERE id=?", caso_id)
+    if not c:
+        raise HTTPException(404, "El caso no existe.")
+    return c
+
+
+def _resumen(caso_id):
+    r = db.una("SELECT COUNT(*) total, SUM(estado='valido') validos, SUM(estado='descartado') descartados, "
+               "SUM(estado='pendiente') pendientes FROM hallazgos WHERE caso_id=?", caso_id)
+    r["busquedas"] = db.una("SELECT COUNT(*) n FROM busquedas WHERE caso_id=?", caso_id)["n"]
+    r["en_curso"] = db.una("SELECT COUNT(*) n FROM ejecuciones e JOIN busquedas b ON b.id=e.busqueda_id "
+                           "WHERE b.caso_id=? AND e.estado IN ('pendiente','ejecutando')", caso_id)["n"]
+    return {k: v or 0 for k, v in r.items()}
+
+
+def _hallazgos(caso_id, busqueda_id=None):
+    sql = ("SELECT h.*, b.id busqueda_id, b.tipo busqueda_tipo, b.valor busqueda_valor FROM hallazgos h "
+           "JOIN ejecuciones e ON e.id=h.ejecucion_id JOIN busquedas b ON b.id=e.busqueda_id WHERE h.caso_id=?")
+    args = [caso_id]
+    if busqueda_id:
+        sql += " AND b.id=?"
+        args.append(busqueda_id)
+    hs = db.todas(sql + " ORDER BY h.orden", *args)
+    todas = db.todas("SELECT tipo, valor FROM busquedas WHERE caso_id=?", caso_id)
+    if busqueda_id:  # la corroboración se calcula siempre con todo el caso
+        completo = analisis.enriquecer(db.todas(sql + " ORDER BY h.orden", caso_id), todas)
+        por_id = {h["id"]: h for h in completo}
+        return [por_id[h["id"]] for h in hs]
+    return analisis.enriquecer(hs, todas)
+
+
+# ---------- Herramientas ----------
+def _conectadas():
+    """Qué herramientas que necesitan configuración están listas."""
+    datos = ajustes.cargar()
+    return {
+        "h8mail": any(k.startswith("H8_") and v for k, v in datos.items()),
+        "ghunt": bool(runner.ghunt_estado().get("conectado")),
+    }
+
+
+@app.get("/api/herramientas")
+def herramientas():
+    disp = runner.disponibles()
+    con = _conectadas()
+    return [{"id": k, **{x: h[x] for x in ("nombre", "tipos", "descripcion")}, "disponible": disp.get(k, False),
+             "conectada": con.get(k, True), "requiere": h.get("requiere")}
+            for k, h in runner.HERRAMIENTAS.items()]
+
+
+# ---------- Conexiones ----------
+class CambioAjustes(BaseModel):
+    valores: dict[str, str]
+
+
+class TextoGHunt(BaseModel):
+    texto: str
+
+
+@app.get("/api/ajustes")
+def ver_ajustes():
+    v = ajustes.vista()
+    v["ghunt"] = runner.ghunt_estado()
+    return v
+
+
+@app.put("/api/ajustes")
+def cambiar_ajustes(d: CambioAjustes):
+    for k, val in d.valores.items():
+        p = next((p for p in ajustes.PREFERENCIAS if p["clave"] == k), None)
+        if p and p["tipo"] == "numero" and val.strip():
+            try:
+                n = int(val)
+            except ValueError:
+                raise HTTPException(422, f"«{p['nombre']}» tiene que ser un número.")
+            if not p["min"] <= n <= p["max"]:
+                raise HTTPException(422, f"«{p['nombre']}» tiene que estar entre {p['min']} y {p['max']}.")
+        if k == "REGION_TELEFONO" and val.strip() and not (len(val.strip()) == 2 and val.strip().isalpha()):
+            raise HTTPException(422, "El país tiene que ser un código de dos letras, por ejemplo ES.")
+    ajustes.guardar({k: (v.upper() if k == "REGION_TELEFONO" else v) for k, v in d.valores.items()})
+    return ver_ajustes()
+
+
+@app.post("/api/ajustes/ghunt")
+def conectar_ghunt(d: TextoGHunt):
+    if len(d.texto.strip()) < 20:
+        raise HTTPException(422, "Ese texto es demasiado corto: copia el texto completo que da la extensión.")
+    ok, salida = runner.ghunt_conectar(d.texto)
+    if not ok:
+        raise HTTPException(422, salida[-600:] or "No se pudo iniciar sesión en GHunt.")
+    return {"mensaje": salida, **runner.ghunt_estado()}
+
+
+@app.delete("/api/ajustes/ghunt", status_code=204)
+def desconectar_ghunt():
+    runner.ghunt_desconectar()
+    return Response(status_code=204)
+
+
+# ---------- Casos ----------
+@app.get("/api/casos")
+def casos():
+    return [{**c, "resumen": _resumen(c["id"])} for c in db.todas("SELECT * FROM casos ORDER BY id DESC")]
+
+
+@app.post("/api/casos", status_code=201)
+def crear_caso(d: CasoNuevo):
+    nombre = d.nombre.strip()
+    if not nombre:
+        raise HTTPException(422, "El caso necesita un nombre.")
+    with db.tx() as c:
+        cid = c.execute("INSERT INTO casos (numero, nombre, creado) VALUES ('', ?, ?)",
+                        (nombre[:120], db.ahora())).lastrowid
+        c.execute("UPDATE casos SET numero=? WHERE id=?", (f"{datetime.now().year}-{cid:03d}", cid))
+    return _caso(cid)
+
+
+@app.get("/api/casos/{caso_id}")
+def ver_caso(caso_id: int):
+    c = _caso(caso_id)
+    bs = db.todas("SELECT * FROM busquedas WHERE caso_id=? ORDER BY id DESC", caso_id)
+    for b in bs:
+        b["ejecuciones"] = db.todas("SELECT id, herramienta, estado, inicio, fin, error, avisos, comando "
+                                    "FROM ejecuciones WHERE busqueda_id=? ORDER BY id", b["id"])
+        for e in b["ejecuciones"]:
+            e["nombre"] = runner.HERRAMIENTAS[e["herramienta"]]["nombre"]
+        b["n_hallazgos"] = db.una("SELECT COUNT(*) n FROM hallazgos h JOIN ejecuciones e ON e.id=h.ejecucion_id "
+                                  "WHERE e.busqueda_id=?", b["id"])["n"]
+        if b["origen_hallazgo_id"]:
+            o = db.una("SELECT orden, titulo FROM hallazgos WHERE id=?", b["origen_hallazgo_id"])
+            b["origen"] = o
+    return {**c, "resumen": _resumen(caso_id), "busquedas": bs}
+
+
+@app.patch("/api/casos/{caso_id}")
+def cambiar_caso(caso_id: int, d: CasoCambio):
+    _caso(caso_id)
+    if d.nombre is not None and d.nombre.strip():
+        db.ejecutar("UPDATE casos SET nombre=? WHERE id=?", d.nombre.strip()[:120], caso_id)
+    if d.notas is not None:
+        db.ejecutar("UPDATE casos SET notas=? WHERE id=?", d.notas[:20000], caso_id)
+    return _caso(caso_id)
+
+
+@app.delete("/api/casos/{caso_id}", status_code=204)
+def borrar_caso(caso_id: int):
+    _caso(caso_id)
+    db.ejecutar("DELETE FROM casos WHERE id=?", caso_id)
+    db.compactar()
+    return Response(status_code=204)
+
+
+@app.post("/api/borrar-todo", status_code=204)
+def borrar_todo(d: Confirmacion):
+    if d.confirmar != "BORRAR":
+        raise HTTPException(422, "Escribe BORRAR para confirmar.")
+    db.ejecutar("DELETE FROM casos")
+    db.compactar()
+    return Response(status_code=204)
+
+
+@app.post("/api/restablecer", status_code=204)
+def restablecer(d: Confirmacion):
+    """Borra toda la información: casos, claves, sesión de GHunt y preferencias."""
+    if d.confirmar != "BORRAR":
+        raise HTTPException(422, "Escribe BORRAR para confirmar.")
+    db.ejecutar("DELETE FROM casos")
+    db.compactar()
+    ajustes.restablecer()
+    try:
+        runner.ghunt_desconectar()
+    except Exception:  # noqa: BLE001 (si la imagen no existe, no hay sesión que borrar)
+        pass
+    runner.recuperar_interrumpidas()  # elimina contenedores de búsquedas que quedaran
+    return Response(status_code=204)
+
+
+# ---------- Búsquedas ----------
+@app.post("/api/casos/{caso_id}/busquedas", status_code=201)
+def buscar(caso_id: int, d: BusquedaNueva):
+    _caso(caso_id)
+    valor = analisis.normalizar(d.tipo, d.valor)
+    error = analisis.validar(d.tipo, valor)
+    if error:
+        raise HTTPException(422, error)
+    posibles = [k for k, h in runner.HERRAMIENTAS.items() if d.tipo in h["tipos"]]
+    elegidas = [k for k in (d.herramientas or posibles) if k in posibles]
+    if not elegidas:
+        raise HTTPException(422, "Elige al menos una herramienta.")
+    if d.origen_hallazgo_id and not db.una("SELECT id FROM hallazgos WHERE id=? AND caso_id=?",
+                                           d.origen_hallazgo_id, caso_id):
+        raise HTTPException(422, "La pista de origen no pertenece a este caso.")
+    with db.tx() as c:
+        bid = c.execute("INSERT INTO busquedas (caso_id, tipo, valor, origen_hallazgo_id, creado) VALUES (?,?,?,?,?)",
+                        (caso_id, d.tipo, valor, d.origen_hallazgo_id, db.ahora())).lastrowid
+        ids = [c.execute("INSERT INTO ejecuciones (busqueda_id, herramienta) VALUES (?,?)", (bid, k)).lastrowid
+               for k in elegidas]
+    for i in ids:
+        runner.lanzar(i)
+    return {"id": bid, "tipo": d.tipo, "valor": valor, "herramientas": elegidas}
+
+
+@app.delete("/api/busquedas/{busqueda_id}", status_code=204)
+def borrar_busqueda(busqueda_id: int):
+    if not db.una("SELECT id FROM busquedas WHERE id=?", busqueda_id):
+        raise HTTPException(404, "La búsqueda no existe.")
+    db.ejecutar("DELETE FROM busquedas WHERE id=?", busqueda_id)
+    db.compactar()
+    return Response(status_code=204)
+
+
+@app.get("/api/ejecuciones/{ejecucion_id}/registro")
+def registro(ejecucion_id: int):
+    e = db.una("SELECT comando, registro, error FROM ejecuciones WHERE id=?", ejecucion_id)
+    if not e:
+        raise HTTPException(404)
+    return e
+
+
+# ---------- Hallazgos ----------
+@app.get("/api/casos/{caso_id}/hallazgos")
+def hallazgos(caso_id: int, busqueda_id: int | None = None):
+    _caso(caso_id)
+    return _hallazgos(caso_id, busqueda_id)
+
+
+@app.get("/api/casos/{caso_id}/relacionados")
+def relacionados(caso_id: int):
+    _caso(caso_id)
+    return analisis.relacionados(_hallazgos(caso_id))
+
+
+@app.patch("/api/hallazgos/{hallazgo_id}")
+def marcar(hallazgo_id: int, d: HallazgoCambio):
+    if not db.una("SELECT id FROM hallazgos WHERE id=?", hallazgo_id):
+        raise HTTPException(404)
+    if d.estado is not None:
+        if d.estado not in ("pendiente", "valido", "descartado"):
+            raise HTTPException(422, "Estado no válido.")
+        db.ejecutar("UPDATE hallazgos SET estado=? WHERE id=?", d.estado, hallazgo_id)
+    if d.nota is not None:
+        db.ejecutar("UPDATE hallazgos SET nota=? WHERE id=?", d.nota[:4000], hallazgo_id)
+    return db.una("SELECT id, estado, nota FROM hallazgos WHERE id=?", hallazgo_id)
+
+
+# ---------- Informe ----------
+@app.get("/api/casos/{caso_id}/informe.pdf")
+def informe_pdf(caso_id: int, pendientes: bool = True, descartados: bool = False):
+    caso = ver_caso(caso_id)
+    hs = _hallazgos(caso_id)
+    pdf = informe.generar(caso, hs, pendientes=pendientes, descartados=descartados,
+                          relacionados=analisis.relacionados(hs))
+    nombre = f"Sabueso_{caso['numero']}.pdf"
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+
+# ---------- Web ----------
+app.mount("/static", StaticFiles(directory=ESTATICOS), name="static")
+
+
+@app.get("/")
+def portada():
+    return FileResponse(ESTATICOS / "index.html")

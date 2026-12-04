@@ -1,0 +1,681 @@
+/* Sabueso · interfaz web (sin dependencias).
+ * Todo el texto que viene de las herramientas se inserta con textContent:
+ * los resultados son datos de terceros y nunca se interpretan como HTML. */
+"use strict";
+
+const TIPOS = { alias: "Alias", correo: "Correo", telefono: "Teléfono" };
+const RÓTULO = { alias: "ALIAS:", correo: "CORREO:", telefono: "TELÉFONO:" };
+const EJEMPLO = { alias: "pacoperez84", correo: "nombre@dominio.es", telefono: "+34 612 345 678" };
+
+const estado = {
+  herramientas: [],
+  caso: null,
+  hallazgos: [],
+  tipo: "alias",
+  filtro: "todos",
+  filtroHerr: "",
+  filtroBusqueda: null,
+  abiertos: new Set(),
+  sondeo: null,
+};
+
+// ---------- utilidades ----------
+function h(tag, attrs, ...hijos) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "dataset") Object.assign(el.dataset, v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of hijos.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+const $ = (s) => document.querySelector(s);
+const enlaceSeguro = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : null);
+const fecha = (iso) => (iso ? new Date(iso).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" }) : "");
+const num = (caso, orden) => `${String(caso.id).padStart(3, "0")}-${orden}`;
+
+async function api(metodo, ruta, cuerpo) {
+  const r = await fetch(ruta, {
+    method: metodo,
+    cache: "no-store",
+    headers: cuerpo ? { "Content-Type": "application/json" } : {},
+    body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+  });
+  if (!r.ok) {
+    let msg = `Error ${r.status}`;
+    try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : msg; } catch (_) { /* nada */ }
+    throw new Error(msg);
+  }
+  return r.status === 204 ? null : r.json();
+}
+
+function confirmar(titulo, texto, { boton = "CONFIRMAR", extra = null, peligro = true } = {}) {
+  const d = $("#dlg-confirmar");
+  $("#conf-titulo").textContent = titulo;
+  $("#conf-texto").textContent = texto;
+  const ex = $("#conf-extra");
+  ex.replaceChildren(...(extra ? [extra] : []));
+  const si = $("#conf-si");
+  si.textContent = boton;
+  si.className = peligro ? "boton-peligro" : "boton-simple";
+  return new Promise((res) => {
+    const fin = (e) => {
+      const b = e.target.closest("button[data-r]");
+      if (!b) return;
+      d.removeEventListener("click", fin);
+      d.close();
+      res(b.dataset.r === "si");
+    };
+    d.addEventListener("click", fin);
+    d.addEventListener("cancel", () => res(false), { once: true });
+    d.showModal();
+  });
+}
+
+// ---------- tema ----------
+function pintarTema() {
+  const t = document.documentElement.dataset.tema;
+  $("#tema").textContent = t === "oscuro" ? "MODO CLARO" : "MODO OSCURO";
+}
+$("#tema").addEventListener("click", () => {
+  const t = document.documentElement.dataset.tema === "oscuro" ? "claro" : "oscuro";
+  document.documentElement.dataset.tema = t;
+  localStorage.setItem("sabueso.tema", t);
+  pintarTema();
+});
+
+// ---------- navegación ----------
+function irA(ruta) { if (location.hash !== ruta) location.hash = ruta; else enrutar(); }
+$("#ir-casos").addEventListener("click", () => irA("#/"));
+$("#nav-casos").addEventListener("click", () => irA("#/"));
+$("#nav-conexiones").addEventListener("click", () => irA("#/conexiones"));
+$("#nav-personas").addEventListener("click", () => irA(estado.ultimoCaso ? `#/caso/${estado.ultimoCaso}` : "#/"));
+function marcarNav(id) {
+  for (const b of document.querySelectorAll(".cabecera nav .pestana-nav")) {
+    b.classList.remove("activa");
+    b.removeAttribute("aria-current");
+  }
+  $(id).classList.add("activa");
+  $(id).setAttribute("aria-current", "page");
+}
+window.addEventListener("hashchange", enrutar);
+
+async function enrutar() {
+  try {
+    await enrutarSinCapturar();
+  } catch (e) {
+    $("#principal").replaceChildren(h("div", { class: "vacio" },
+      `No se ha podido cargar esta página (${e.message}). Si acabas de reiniciar Sabueso, espera unos segundos y recarga.`));
+  }
+}
+
+async function enrutarSinCapturar() {
+  clearTimeout(estado.sondeo);
+  const m = location.hash.match(/^#\/caso\/(\d+)/);
+  if (location.hash.startsWith("#/conexiones")) {
+    estado.caso = null;
+    await pintarConexiones();
+  } else if (m) {
+    estado.filtroBusqueda = null;
+    await abrirCaso(Number(m[1]));
+  } else {
+    estado.caso = null;
+    await pintarArchivo();
+  }
+}
+
+// ---------- archivo de casos ----------
+async function pintarArchivo() {
+  marcarNav("#nav-casos");
+  const casos = await api("GET", "/api/casos");
+  const lat = $("#lateral");
+  lat.replaceChildren(
+    h("div", { class: "etiqueta" }, "Archivo"),
+    h("p", {}, "Cada caso es una carpeta: guarda sus búsquedas, las fichas encontradas y si las has dado por válidas o descartadas."),
+    h("div", { class: "acciones-caso" },
+      casos.length ? h("button", { class: "boton-texto", type: "button", onclick: borrarTodo }, "Borrar todo el historial") : null,
+      h("div", { class: "legal" }, "Uso legítimo: la responsabilidad es de quien inicia la búsqueda.")),
+  );
+
+  const entrada = h("input", { type: "text", id: "nombre-caso", placeholder: "Paco Pérez", maxlength: "120", autocomplete: "off" });
+  const err = h("div", { class: "error-form", role: "alert" });
+  const crear = async (ev) => {
+    ev.preventDefault();
+    try {
+      const c = await api("POST", "/api/casos", { nombre: entrada.value });
+      irA(`#/caso/${c.id}`);
+    } catch (e) { err.textContent = e.message; }
+  };
+  const archivador = casos.length
+    ? h("div", { class: "archivador" }, casos.map((c) =>
+        h("button", { class: "caso-tarjeta", type: "button", onclick: () => irA(`#/caso/${c.id}`) },
+          h("span", { class: "solapa" }, `EXP. Nº ${c.numero}`),
+          h("span", { class: "carpeta" },
+            h("span", { class: "nombre", style: "display:block" }, c.nombre.toUpperCase()),
+            h("span", { class: "meta", style: "display:block" }, `Abierto: ${fecha(c.creado)} · ${c.resumen.busquedas} búsquedas`),
+            h("span", { class: "cuentas", style: "display:block" },
+              `${c.resumen.validos} válidos · ${c.resumen.descartados} descartados · ${c.resumen.pendientes} pendientes`)))))
+    : h("div", { class: "vacio" }, "Todavía no hay ningún caso. Crea el primero con el nombre de la persona o del asunto que investigas.");
+
+  $("#principal").replaceChildren(
+    h("h1", {}, "Archivo de casos"),
+    h("form", { class: "nuevo-caso", onsubmit: crear },
+      h("label", { for: "nombre-caso", class: "rotulo muted" }, "NUEVO CASO:"),
+      h("span", { class: "consulta-fila", style: "flex:1" }, entrada),
+      h("button", { class: "flecha", type: "submit" }, "ABRIR")),
+    err,
+    archivador,
+  );
+  entrada.focus();
+}
+
+async function borrarTodo() {
+  const campo = h("input", { type: "text", placeholder: "Escribe BORRAR", "aria-label": "Escribe BORRAR para confirmar" });
+  const ok = await confirmar("Borrar todo el historial",
+    "Se eliminarán TODOS los casos, búsquedas y fichas, y se reescribirá la base de datos para que no queden restos. No se puede deshacer.",
+    { boton: "BORRAR TODO", extra: campo });
+  if (!ok) return;
+  try {
+    await api("POST", "/api/borrar-todo", { confirmar: campo.value.trim().toUpperCase() });
+    irA("#/");
+  } catch (e) { alert(e.message); }
+}
+
+// ---------- caso ----------
+async function abrirCaso(id) {
+  marcarNav("#nav-personas");
+  try {
+    estado.caso = await api("GET", `/api/casos/${id}`);
+    estado.ultimoCaso = id;
+  } catch (e) {
+    irA("#/");
+    return;
+  }
+  estado.hallazgos = await api("GET", `/api/casos/${id}/hallazgos`);
+  estado.relacionados = await api("GET", `/api/casos/${id}/relacionados`);
+  if (!estado.abiertos.size && estado.caso.busquedas[0]) estado.abiertos.add(estado.caso.busquedas[0].id);
+  pintarCaso();
+  programarSondeo();
+}
+
+function programarSondeo() {
+  clearTimeout(estado.sondeo);
+  if (!estado.caso || !estado.caso.resumen.en_curso) return;
+  estado.sondeo = setTimeout(async () => {
+    if (!estado.caso) return;
+    const id = estado.caso.id;
+    try {
+      const [c, hs, rel] = await Promise.all([api("GET", `/api/casos/${id}`), api("GET", `/api/casos/${id}/hallazgos`),
+        api("GET", `/api/casos/${id}/relacionados`)]);
+      if (!estado.caso || estado.caso.id !== id) return;
+      estado.caso = c;
+      estado.hallazgos = hs;
+      estado.relacionados = rel;
+      pintarLateral();
+      pintarResultados();
+    } catch (_) { /* reintenta */ }
+    programarSondeo();
+  }, 2500);
+}
+
+function pintarCaso() {
+  pintarLateral();
+  const p = $("#principal");
+  p.replaceChildren(
+    h("h1", {}, "Nueva consulta"),
+    formularioConsulta(),
+    h("div", { id: "resultados", style: "display:flex;flex-direction:column;gap:14px" }),
+  );
+  pintarResultados();
+}
+
+function pintarLateral() {
+  const c = estado.caso;
+  const r = c.resumen;
+  const filas = c.busquedas.map((b) => {
+    const enCurso = b.ejecuciones.some((e) => e.estado === "pendiente" || e.estado === "ejecutando");
+    return h("div", { class: "registro-fila" + (estado.filtroBusqueda === b.id ? " filtrada" : "") },
+      h("button", { class: "ir", type: "button", title: "Ver solo esta búsqueda",
+        onclick: () => { estado.filtroBusqueda = estado.filtroBusqueda === b.id ? null : b.id; estado.abiertos.add(b.id); pintarLateral(); pintarResultados(); } },
+        h("span", { class: "t" }, `${TIPOS[b.tipo]}: `), h("span", { class: "v" }, b.valor),
+        h("span", { class: "e" + (enCurso ? " en-curso" : "") },
+          enCurso ? "buscando…" : `${b.n_hallazgos} fichas · ${fecha(b.creado)}`)),
+      h("button", { class: "borrar-x", type: "button", "aria-label": `Borrar la búsqueda ${b.valor}`, title: "Borrar esta búsqueda y sus fichas",
+        onclick: () => borrarBusqueda(b) }, "✕"));
+  });
+  $("#lateral").replaceChildren(
+    h("div", { class: "solapa" }, `EXP. Nº ${c.numero}`),
+    h("div", { class: "carpeta" },
+      h("div", { class: "nombre" }, c.nombre.toUpperCase()),
+      h("div", { class: "meta" }, `Abierto: ${fecha(c.creado)} · ${r.busquedas} búsquedas`),
+      h("div", { class: "cuentas" }, `${r.validos} válidos · ${r.descartados} descartados · ${r.pendientes} pendientes`)),
+    h("div", { class: "etiqueta", style: "margin:18px 0 6px" }, "Registro de búsquedas"),
+    filas.length ? h("div", { class: "registro" }, filas) : h("div", { class: "muted", style: "font-size:13px" }, "Aún no hay búsquedas."),
+    h("div", { class: "acciones-caso" },
+      h("button", { class: "boton-doble", type: "button", onclick: exportarPDF, disabled: !r.total }, "EXPORTAR INFORME PDF"),
+      h("button", { class: "boton-texto", type: "button", onclick: borrarCaso }, "Borrar este caso por completo"),
+      h("div", { class: "legal" }, "Uso legítimo: la responsabilidad es de quien inicia la búsqueda.")),
+  );
+}
+
+function formularioConsulta() {
+  const herrs = estado.herramientas.filter((x) => x.tipos.includes(estado.tipo));
+  const entrada = h("input", { type: "text", id: "q", placeholder: EJEMPLO[estado.tipo], autocomplete: "off", spellcheck: "false" });
+  const err = h("div", { class: "error-form", role: "alert" });
+  const casillas = herrs.map((x) =>
+    h("label", { title: x.descripcion + (x.conectada ? "" : ` · ${x.requiere}`), class: x.disponible ? "" : "no-disp" },
+      h("input", { type: "checkbox", value: x.id, checked: x.disponible && x.conectada, disabled: !x.disponible }),
+      x.nombre + (x.disponible ? "" : " (sin construir)"),
+      x.disponible && !x.conectada
+        ? h("a", { href: "#/conexiones", class: "sin-conectar" }, "sin conectar")
+        : null));
+  const lanzar = async (ev) => {
+    ev.preventDefault();
+    const elegidas = casillas.map((l) => l.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
+    try {
+      const b = await api("POST", `/api/casos/${estado.caso.id}/busquedas`,
+        { tipo: estado.tipo, valor: entrada.value, herramientas: elegidas });
+      entrada.value = "";
+      err.textContent = "";
+      estado.abiertos.add(b.id);
+      await refrescar();
+    } catch (e) { err.textContent = e.message; }
+  };
+  const pestañas = [
+    h("button", { class: "pestana", type: "button", disabled: true, title: "Próximamente (SearXNG local)" }, "Nombre ", h("span", { class: "prox" }, "· pronto")),
+    ...Object.keys(TIPOS).map((t) => h("button", {
+      class: "pestana" + (t === estado.tipo ? " activa" : ""), type: "button", "aria-pressed": String(t === estado.tipo),
+      onclick: () => { estado.tipo = t; const f = formularioConsulta(); $("#form-consulta").replaceWith(f); f.querySelector("input[type=text]").focus(); },
+    }, TIPOS[t])),
+  ];
+  return h("form", { id: "form-consulta", onsubmit: lanzar },
+    h("div", { class: "pestanas", role: "group", "aria-label": "Tipo de búsqueda" }, pestañas),
+    h("div", { class: "consulta" },
+      h("div", { class: "consulta-fila" },
+        h("label", { for: "q", class: "rotulo" }, RÓTULO[estado.tipo]), entrada,
+        h("button", { class: "flecha", type: "submit" }, "BUSCAR")),
+      h("div", { class: "herramientas" }, casillas),
+      err));
+}
+
+async function refrescar() {
+  const id = estado.caso.id;
+  const [c, hs, rel] = await Promise.all([api("GET", `/api/casos/${id}`), api("GET", `/api/casos/${id}/hallazgos`),
+    api("GET", `/api/casos/${id}/relacionados`)]);
+  estado.caso = c;
+  estado.hallazgos = hs;
+  estado.relacionados = rel;
+  pintarLateral();
+  pintarResultados();
+  programarSondeo();
+}
+
+// ---------- resultados ----------
+function pintarResultados() {
+  const cont = $("#resultados");
+  if (!cont) return;
+  const c = estado.caso;
+  if (!c.busquedas.length) {
+    cont.replaceChildren(h("div", { class: "vacio" },
+      "Elige el tipo de dato, escríbelo y pulsa BUSCAR. Cada herramienta se ejecuta en su propio contenedor y sus resultados aparecen aquí como fichas."));
+    return;
+  }
+  const herrs = [...new Set(estado.hallazgos.map((x) => x.herramienta))].sort();
+  const cuenta = (f) => estado.hallazgos.filter((x) => f === "todos" || x.estado === f).length;
+  const filtros = [["todos", "Todas"], ["pendiente", "Pendientes"], ["valido", "Válidas"], ["descartado", "Descartadas"]];
+  const barra = h("div", { class: "barra" },
+    ...filtros.map(([k, t]) => h("button", { class: "filtro" + (estado.filtro === k ? " activo" : ""), type: "button",
+      onclick: () => { estado.filtro = k; pintarResultados(); } }, `${t} (${cuenta(k)})`)),
+    h("label", {}, "Herramienta: ",
+      h("select", { onchange: (e) => { estado.filtroHerr = e.target.value; pintarResultados(); } },
+        h("option", { value: "" }, "todas"),
+        herrs.map((x) => h("option", { value: x, selected: x === estado.filtroHerr }, x)))),
+    estado.filtroBusqueda ? h("button", { class: "filtro activo", type: "button",
+      onclick: () => { estado.filtroBusqueda = null; pintarLateral(); pintarResultados(); } }, "✕ quitar filtro de búsqueda") : null);
+
+  const grupos = c.busquedas
+    .filter((b) => !estado.filtroBusqueda || b.id === estado.filtroBusqueda)
+    .map((b) => grupoBusqueda(b));
+  cont.replaceChildren(barra, ...grupos);
+}
+
+function grupoBusqueda(b) {
+  const fichas = estado.hallazgos
+    .filter((x) => x.busqueda_id === b.id)
+    .filter((x) => estado.filtro === "todos" || x.estado === estado.filtro)
+    .filter((x) => !estado.filtroHerr || x.herramienta === estado.filtroHerr)
+    .sort((a, z) => z.confianza_final - a.confianza_final || a.orden - z.orden);
+  const det = h("details", { class: "grupo", open: estado.abiertos.has(b.id) || !!estado.filtroBusqueda });
+  det.addEventListener("toggle", () => { if (det.open) estado.abiertos.add(b.id); else estado.abiertos.delete(b.id); });
+  const estados = b.ejecuciones.map((e) => {
+    let marca, cls = "";
+    if (e.estado === "ok") { marca = "[hecho]"; cls = "ok"; }
+    else if (e.estado === "error") { marca = "[error]"; cls = "err"; }
+    else if (e.estado === "ejecutando") { marca = "[buscando…]"; cls = "en-curso"; }
+    else { marca = "[en cola]"; cls = "en-curso"; }
+    return h("span", { class: cls }, `${e.nombre} ${marca} `,
+      h("button", { type: "button", onclick: () => verRegistro(e.id) }, e.estado === "error" ? "ver por qué" : "registro"));
+  });
+  const errores = b.ejecuciones.filter((e) => e.error).map((e) => h("li", { style: "color:var(--ko)" }, `${e.nombre}: ${e.error}`));
+  const avisos = b.ejecuciones.flatMap((e) => (e.avisos || []).map((a) => h("li", {}, `${e.nombre}: ${a}`)));
+  det.append(...[
+    h("summary", {},
+      h("span", { class: "gtitulo" }, `${TIPOS[b.tipo]}: ${b.valor}`),
+      h("span", { class: "gmeta" }, `${b.n_hallazgos} fichas · ${fecha(b.creado)}`),
+      b.origen ? h("span", { class: "origen" }, `↳ pista de la ficha nº ${num(estado.caso, b.origen.orden)}`) : null),
+    h("div", { class: "estado-herr" }, estados),
+    panelRelacionados(b),
+    errores.length || avisos.length ? h("ul", { class: "avisos" }, errores, avisos) : null,
+    fichas.length
+      ? h("div", { class: "fichas" }, fichas.map(ficha))
+      : h("div", { class: "muted", style: "font-size:13px;margin-top:8px" },
+          b.ejecuciones.some((e) => e.estado === "pendiente" || e.estado === "ejecutando")
+            ? "Las herramientas siguen trabajando…" : "Ninguna ficha con estos filtros."),
+  ].filter(Boolean));
+  return det;
+}
+
+function panelRelacionados(b) {
+  const r = (estado.relacionados || {})[b.id];
+  if (!r) return null;
+  const filas = [["nombre", "Nombres"], ["alias", "Alias"], ["correo", "Correos"], ["telefono", "Teléfonos"]]
+    .filter(([t]) => r[t] && r[t].length)
+    .map(([t, rot]) => h("div", { class: "rel-fila" },
+      h("div", { class: "rel-tipo" }, rot),
+      h("div", { class: "rel-valores" }, r[t].map((e) => h("span", { class: "rel-valor",
+          title: [...(e.motivos || []), `Fichas: ${e.fichas.map((o) => num(estado.caso, o)).join(", ")}`].join("\n") },
+        h("b", {}, e.valor),
+        h("span", { class: "muted" }, ` · ${e.herramientas.join(", ")}`),
+        t !== "nombre"
+          ? h("button", { class: "seguir", type: "button", disabled: e.ya_buscado,
+              onclick: () => seguirPista({ id: e.origen_id }, { tipo: t, valor: e.valor }) }, e.ya_buscado ? "YA BUSCADO" : "SEGUIR")
+          : null)))));
+  if (!filas.length) return null;
+  return h("div", { class: "relacionados" },
+    h("div", { class: "etiqueta" }, "Identidades relacionadas"),
+    h("div", { class: "muted", style: "font-size:12px;margin-bottom:6px" },
+      "Todo lo que las herramientas han relacionado con este dato (sin contar fichas descartadas). Pasa el ratón para ver de dónde sale cada uno."),
+    filas);
+}
+
+function ficha(x) {
+  const c = estado.caso;
+  const url = enlaceSeguro(x.url);
+  const otras = (x.fuentes || []).filter((f) => f && f !== x.url);
+  const pistas = (x.pistas || []).map((p) =>
+    h("div", { class: "pista" },
+      h("span", {}, h("span", { class: "muted" }, `${TIPOS[p.tipo]}: `), h("span", { class: "pv" }, p.valor),
+        p.motivo ? h("span", { class: "muted" }, ` · ${p.motivo}`) : null),
+      h("button", { class: "seguir", type: "button", disabled: p.ya_buscado, title: p.ya_buscado ? "Ya se ha buscado en este caso" : "",
+        onclick: () => seguirPista(x, p) }, p.ya_buscado ? "YA BUSCADA" : "SEGUIR ESTA PISTA")));
+  const sello = (est, txt, cls) => h("button", {
+    class: `sello ${cls}` + (x.estado === est ? " puesto" : ""), type: "button", "aria-pressed": String(x.estado === est),
+    onclick: () => marcar(x, x.estado === est ? "pendiente" : est),
+  }, h("span", {}, txt));
+  return h("article", { class: `ficha ${x.estado}` },
+    h("div", { class: "lengueta" }, `${x.herramienta} / ${TIPOS[x.busqueda_tipo] || x.busqueda_tipo}`),
+    h("div", { class: "hoja" },
+      x.estado !== "pendiente" ? h("div", { class: `sello-grande ${x.estado}`, "aria-hidden": "true" }, x.estado === "valido" ? "VÁLIDO" : "DESCARTADO") : null,
+      h("div", { class: "linea-meta" }, h("span", {}, `Ficha nº ${num(c, x.orden)}`),
+        h("span", {}, "Confianza: ", h("b", {}, `${x.confianza_texto} (${x.confianza_final} %)`))),
+      h("div", { class: "titulo" }, x.titulo),
+      x.detalle ? h("div", { class: "detalle" }, x.detalle) : null,
+      url ? h("div", { class: "fuente" }, "Fuente: ", h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url)) : null,
+      x.publicado_por ? h("div", { class: "publica" }, `Publicado por: ${x.publicado_por}`) : null,
+      x.corroborado_por && x.corroborado_por.length ? h("div", { class: "corrob" }, `Corroborado por ${x.corroborado_por.join(", ")}`) : null,
+      otras.length ? h("details", { class: "mas" }, h("summary", {}, `${otras.length} URL de origen más`),
+        h("ul", {}, otras.map((f) => h("li", {}, enlaceSeguro(f) ? h("a", { href: f, target: "_blank", rel: "noopener noreferrer" }, f) : f)))) : null,
+      consultaContrasena(x),
+      pistas.length ? h("div", { class: "pistas" }, h("div", { class: "etiqueta" }, "Pistas"), pistas) : null,
+      h("div", { class: "botones" }, sello("valido", "VÁLIDO", "valido"), sello("descartado", "DESCARTAR", "descartar"))));
+}
+
+function consultaContrasena(x) {
+  const lista = ((x.datos || {}).consultar || []).filter((c) => enlaceSeguro(c.url));
+  if (!lista.length) return null;
+  return h("div", { class: "consultar" },
+    h("div", { class: "etiqueta" }, "Contraseña filtrada · dónde consultarla"),
+    h("ul", {}, lista.map((c) => h("li", {},
+      h("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, `${c.nombre} ↗`),
+      h("span", { class: "muted" }, ` · ${c.nota}`)))),
+    h("div", { class: "muted", style: "font-size:11px" },
+      "Sabueso no descarga ni guarda contraseñas. Al abrir el enlace, el correo se envía a ese servicio y lo consultas bajo tu responsabilidad."));
+}
+
+async function marcar(x, nuevo) {
+  try {
+    await api("PATCH", `/api/hallazgos/${x.id}`, { estado: nuevo });
+    x.estado = nuevo;
+    api("GET", `/api/casos/${estado.caso.id}/relacionados`).then((rel) => { estado.relacionados = rel; pintarResultados(); });
+    const r = estado.caso.resumen;
+    r.validos = estado.hallazgos.filter((y) => y.estado === "valido").length;
+    r.descartados = estado.hallazgos.filter((y) => y.estado === "descartado").length;
+    r.pendientes = estado.hallazgos.filter((y) => y.estado === "pendiente").length;
+    pintarLateral();
+    pintarResultados();
+  } catch (e) { alert(e.message); }
+}
+
+async function seguirPista(x, p) {
+  const herrs = estado.herramientas.filter((t) => t.tipos.includes(p.tipo) && t.disponible).map((t) => t.nombre);
+  const ok = await confirmar("Seguir esta pista",
+    `Se buscará ${TIPOS[p.tipo].toLowerCase()} «${p.valor}» con ${herrs.join(", ") || "ninguna herramienta disponible"}. ` +
+    "La nueva búsqueda quedará enlazada a la ficha de origen. Recuerda que un mismo dato puede pertenecer a otra persona.",
+    { boton: "BUSCAR", peligro: false });
+  if (!ok) return;
+  try {
+    const b = await api("POST", `/api/casos/${estado.caso.id}/busquedas`, { tipo: p.tipo, valor: p.valor, origen_hallazgo_id: x.id });
+    estado.abiertos.add(b.id);
+    await refrescar();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (e) { alert(e.message); }
+}
+
+async function borrarBusqueda(b) {
+  const ok = await confirmar("Borrar búsqueda",
+    `Se borrará la búsqueda «${b.valor}» con sus ${b.n_hallazgos} fichas y su registro técnico. No se puede deshacer.`, { boton: "BORRAR" });
+  if (!ok) return;
+  await api("DELETE", `/api/busquedas/${b.id}`);
+  if (estado.filtroBusqueda === b.id) estado.filtroBusqueda = null;
+  await refrescar();
+}
+
+async function borrarCaso() {
+  const c = estado.caso;
+  const ok = await confirmar("Borrar caso por completo",
+    `Se eliminará el caso «${c.nombre}» con todas sus búsquedas, fichas y registros. La base de datos se reescribe para que no queden restos. No se puede deshacer.`,
+    { boton: "BORRAR CASO" });
+  if (!ok) return;
+  await api("DELETE", `/api/casos/${c.id}`);
+  irA("#/");
+}
+
+async function exportarPDF() {
+  // Por defecto el informe recoge lo validado; si aún no hay nada validado, incluye lo pendiente.
+  const pend = h("input", { type: "checkbox", checked: !estado.caso.resumen.validos });
+  const desc = h("input", { type: "checkbox" });
+  const extra = h("div", { class: "opciones-pdf" },
+    h("label", {}, pend, " Incluir las fichas pendientes de revisar"),
+    h("label", {}, desc, " Incluir las fichas descartadas"));
+  const ok = await confirmar("Exportar informe PDF",
+    "El informe incluye las fichas válidas (qué se encontró, de dónde, cómo y quién lo publicó), el registro de búsquedas y un anexo técnico con los comandos ejecutados.",
+    { boton: "DESCARGAR", extra, peligro: false });
+  if (!ok) return;
+  const q = new URLSearchParams({ pendientes: pend.checked, descartados: desc.checked });
+  location.href = `/api/casos/${estado.caso.id}/informe.pdf?${q}`;
+}
+
+async function verRegistro(id) {
+  const r = await api("GET", `/api/ejecuciones/${id}/registro`);
+  $("#registro-texto").textContent = [r.comando && `$ ${r.comando}`, r.error && `ERROR: ${r.error}`, r.registro || "(sin registro todavía)"]
+    .filter(Boolean).join("\n\n");
+  const d = $("#dlg-registro");
+  d.addEventListener("click", (e) => { if (e.target.closest("button[data-r]")) d.close(); }, { once: true });
+  d.showModal();
+}
+
+// ---------- conexiones ----------
+async function pintarConexiones() {
+  marcarNav("#nav-conexiones");
+  const a = await api("GET", "/api/ajustes");
+  $("#lateral").replaceChildren(
+    h("div", { class: "etiqueta" }, "Conexiones"),
+    h("p", {}, "Aquí conectas las herramientas que necesitan una clave o una cuenta. Todo es opcional: lo que no configures, simplemente no se usa."),
+    h("p", { class: "muted", style: "font-size:13px" }, "Las claves se guardan solo en este equipo (data/ajustes.json) y nunca se muestran completas. Borrar el historial de casos no las borra."),
+    h("div", { class: "acciones-caso" },
+      h("div", { class: "legal" }, "Maigret, Sherlock, WhatsMyName, Holehe, Filtraciones, Búsqueda web, PhoneInfoga e Ignorant funcionan sin configurar nada.")),
+  );
+  const err = h("div", { class: "error-form", role: "alert" });
+  const ok = h("div", { class: "ok-form", role: "status" });
+
+  // GHunt
+  const g = a.ghunt || {};
+  const textoG = h("textarea", { id: "ghunt-texto", rows: "3", placeholder: "Pega aquí el texto de GHunt Companion…", spellcheck: "false" });
+  const errG = h("div", { class: "error-form", role: "alert" });
+  const btnG = h("button", { class: "flecha", type: "button" }, "CONECTAR");
+  btnG.addEventListener("click", async () => {
+    errG.textContent = "";
+    btnG.disabled = true; btnG.textContent = "CONECTANDO…";
+    try { await api("POST", "/api/ajustes/ghunt", { texto: textoG.value }); await pintarConexiones(); estado.herramientas = await api("GET", "/api/herramientas"); }
+    catch (e) { errG.textContent = e.message; btnG.disabled = false; btnG.textContent = "CONECTAR"; }
+  });
+  const tarjetaGHunt = conexionTarjeta({
+    nombre: "GHunt · cuenta de Google",
+    resumen: "Saca información pública de la cuenta de Google de un correo: nombre, foto, reseñas de Maps, calendario público… Necesita una sesión de Google. Usa mejor una cuenta secundaria, no la personal.",
+    estadoTxt: g.conectado ? "CONECTADA" : "SIN CONECTAR", conectada: !!g.conectado,
+    cuerpo: g.conectado
+      ? [h("p", {}, `Sesión guardada${g.desde ? " el " + fecha(g.desde) : ""}.`),
+         h("button", { class: "boton-texto", type: "button", onclick: async () => {
+           if (!(await confirmar("Desconectar GHunt", "Se borrará la sesión de Google guardada. Podrás volver a conectarla cuando quieras.", { boton: "DESCONECTAR" }))) return;
+           await api("DELETE", "/api/ajustes/ghunt"); pintarConexiones(); } }, "Desconectar y borrar la sesión")]
+      : [pasosLista([
+          "Instala la extensión «GHunt Companion» en Firefox o Chrome (enlace abajo).",
+          "En ese mismo navegador, inicia sesión en Google con la cuenta que quieras usar.",
+          "Pulsa el icono de la extensión y elige el método 2: copiar en base64 (no el 1, que no funciona aquí).",
+          "Pega el texto en el recuadro y pulsa CONECTAR. Tarda unos segundos.",
+        ], "https://github.com/mxrch/ghunt_companion"),
+        h("label", { for: "ghunt-texto", class: "etiqueta" }, "Texto de GHunt Companion"),
+        textoG, h("div", { class: "fila-boton" }, btnG), errG],
+  });
+
+  // Claves
+  const entradas = {};
+  const tarjetas = a.conexiones.map((c) => {
+    const gratis = c.campos.filter((f) => f.gratis);
+    const pago = c.campos.filter((f) => !f.gratis);
+    const campo = (f) => {
+      const inp = h("input", { type: f.secreto ? "password" : "text", id: `k-${f.clave}`, autocomplete: "off", spellcheck: "false",
+        placeholder: f.configurada ? (f.secreto ? `guardada (${f.valor})` : "") : "sin configurar", value: f.secreto ? "" : f.valor });
+      entradas[f.clave] = { inp, f };
+      return h("div", { class: "campo" },
+        h("div", { class: "campo-cab" },
+          h("label", { for: `k-${f.clave}` }, f.nombre),
+          h("span", { class: f.configurada ? "chapa ok" : "chapa" }, f.configurada ? "GUARDADA" : "VACÍA")),
+        inp,
+        f.configurada && f.secreto ? h("button", { class: "boton-texto", type: "button", onclick: () => guardarAjustes({ [f.clave]: "" }) }, "Quitar esta clave") : null,
+        h("details", { class: "como" }, h("summary", {}, "Cómo conseguirla"), pasosLista(f.pasos, f.enlace)));
+    };
+    return conexionTarjeta({
+      nombre: c.nombre, resumen: c.resumen,
+      estadoTxt: c.activas ? `${c.activas} ${c.activas === 1 ? "CLAVE" : "CLAVES"}` : "SIN CLAVES", conectada: c.activas > 0,
+      cuerpo: [
+        ...gratis.map(campo),
+        pago.length ? h("details", { class: "como" }, h("summary", {}, `Servicios de pago (${pago.length})`), ...pago.map(campo)) : null,
+      ],
+    });
+  });
+
+  // Preferencias
+  const prefs = a.preferencias.map((p) => {
+    let inp;
+    if (p.tipo === "si_no") {
+      inp = h("input", { type: "checkbox", id: `k-${p.clave}`, checked: p.valor === "1" });
+    } else {
+      inp = h("input", { type: p.tipo === "numero" ? "number" : "text", id: `k-${p.clave}`, value: p.valor,
+        min: p.min, max: p.max, maxlength: p.tipo === "texto" ? "2" : null, style: "max-width:140px" });
+    }
+    entradas[p.clave] = { inp, f: p, pref: true };
+    return h("div", { class: "campo" }, h("label", { for: `k-${p.clave}` }, p.nombre), inp, h("div", { class: "muted", style: "font-size:12px" }, p.ayuda));
+  });
+
+  async function guardarAjustes(valores) {
+    err.textContent = ""; ok.textContent = "";
+    try {
+      await api("PUT", "/api/ajustes", { valores });
+      await pintarConexiones();
+      estado.herramientas = await api("GET", "/api/herramientas");
+      const m = $(".ok-form"); if (m) m.textContent = "Guardado.";
+    } catch (e) { err.textContent = e.message; }
+  }
+  const guardar = () => {
+    const valores = {};
+    for (const [k, { inp, f, pref }] of Object.entries(entradas)) {
+      if (pref) valores[k] = f.tipo === "si_no" ? (inp.checked ? "1" : "0") : inp.value;
+      else if (f.secreto) { if (inp.value.trim()) valores[k] = inp.value; }  // vacío = no tocar
+      else valores[k] = inp.value;
+    }
+    guardarAjustes(valores);
+  };
+
+  $("#principal").replaceChildren(
+    h("h1", {}, "Conexiones de herramientas"),
+    h("p", { class: "muted", style: "margin:0" }, "Rellena solo las que quieras usar. Pulsa GUARDAR al final para aplicar los cambios; se usan en la siguiente búsqueda."),
+    h("div", { class: "conexiones" }, tarjetaGHunt, ...tarjetas,
+      conexionTarjeta({ nombre: "Preferencias de búsqueda", resumen: "Ajustes generales de algunas herramientas.", estadoTxt: "", conectada: true, cuerpo: prefs })),
+    h("div", { class: "pie-ajustes" }, h("button", { class: "boton-doble", type: "button", onclick: guardar, style: "max-width:320px" }, "GUARDAR CAMBIOS"), ok, err),
+    h("section", { class: "zona-peligro" },
+      h("h2", {}, "Borrar toda la información"),
+      h("p", {}, "Deja Sabueso como recién instalado: borra todos los casos, búsquedas y fichas, todas las claves, la sesión de GHunt y tus preferencias. La base de datos se reescribe para que no queden restos. Los informes PDF que hayas descargado no se tocan."),
+      h("button", { class: "boton-peligro", type: "button", onclick: restablecerTodo }, "BORRAR TODA LA INFORMACIÓN")),
+  );
+}
+
+async function restablecerTodo() {
+  const campo = h("input", { type: "text", placeholder: "Escribe BORRAR", "aria-label": "Escribe BORRAR para confirmar" });
+  const ok = await confirmar("Borrar toda la información",
+    "Se borrarán todos los casos, las claves de las herramientas, la sesión de GHunt y las preferencias. No se puede deshacer.",
+    { boton: "BORRAR TODO", extra: campo });
+  if (!ok) return;
+  try {
+    await api("POST", "/api/restablecer", { confirmar: campo.value.trim().toUpperCase() });
+    estado.ultimoCaso = null;
+    estado.herramientas = await api("GET", "/api/herramientas");
+    await pintarConexiones();
+    const m = $(".ok-form"); if (m) m.textContent = "Toda la información se ha borrado. Sabueso está como recién instalado.";
+  } catch (e) { alert(e.message); }
+}
+
+function pasosLista(pasos, enlace) {
+  return h("div", {},
+    h("ol", { class: "pasos" }, pasos.map((p) => h("li", {}, p))),
+    enlace ? h("a", { href: enlace, target: "_blank", rel: "noopener noreferrer" }, `Abrir ${new URL(enlace).host} ↗`) : null);
+}
+
+function conexionTarjeta({ nombre, resumen, estadoTxt, conectada, cuerpo }) {
+  return h("article", { class: "ficha conexion" },
+    h("div", { class: "lengueta" }, nombre),
+    h("div", { class: "hoja" },
+      estadoTxt ? h("div", { class: `sello-estado ${conectada ? "ok" : ""}` }, estadoTxt) : null,
+      h("div", { class: "detalle", style: "padding-right:150px" }, resumen),
+      ...cuerpo.filter(Boolean)));
+}
+
+// ---------- arranque ----------
+(async function inicio() {
+  pintarTema();
+  if (!localStorage.getItem("sabueso.aviso")) {
+    const d = $("#dlg-aviso");
+    $("#aceptar-aviso").addEventListener("click", () => { localStorage.setItem("sabueso.aviso", "1"); d.close(); }, { once: true });
+    d.showModal();
+  }
+  try {
+    estado.herramientas = await api("GET", "/api/herramientas");
+  } catch (_) { estado.herramientas = []; }
+  enrutar();
+})();

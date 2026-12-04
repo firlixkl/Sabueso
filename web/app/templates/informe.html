@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Informe {{ caso.numero }} · {{ caso.nombre }}</title>
+<style>
+@font-face { font-family: "Special Elite"; src: url("{{ fuentes_dir }}/SpecialElite-Regular.ttf"); }
+@font-face { font-family: "Courier Prime"; src: url("{{ fuentes_dir }}/CourierPrime-Regular.ttf"); }
+@font-face { font-family: "Courier Prime"; font-weight: 700; src: url("{{ fuentes_dir }}/CourierPrime-Bold.ttf"); }
+@font-face { font-family: "Courier Prime"; font-style: italic; src: url("{{ fuentes_dir }}/CourierPrime-Italic.ttf"); }
+@page {
+  size: A4; margin: 22mm 18mm 20mm;
+  background: #F7F0DF;
+  @top-left { content: "EXP. Nº {{ caso.numero }} · {{ caso.nombre|upper }}"; font: 8pt "Courier Prime"; color: #6A5A45; }
+  @top-right { content: "CONFIDENCIAL"; font: 8pt "Courier Prime"; color: #8E2A1C; letter-spacing: .15em; }
+  @bottom-left { content: "Sabueso · informe generado el {{ generado|fecha }}"; font: 8pt "Courier Prime"; color: #6A5A45; }
+  @bottom-right { content: "Pág. " counter(page) " / " counter(pages); font: 8pt "Courier Prime"; color: #6A5A45; }
+}
+@page :first { @top-left { content: none; } @top-right { content: none; } }
+* { box-sizing: border-box; }
+body { font: 10pt/1.45 "Courier Prime", monospace; color: #2A2018; margin: 0; }
+h1, h2, h3 { font-family: "Special Elite", monospace; font-weight: 400; margin: 0; }
+h2 { font-size: 17pt; border-bottom: 2px solid #2A2018; padding-bottom: 3mm; margin: 0 0 5mm; page-break-after: avoid; }
+h3 { font-size: 12pt; margin: 6mm 0 3mm; color: #7A4A1E; page-break-after: avoid; }
+a { color: #7A4A1E; word-break: break-all; }
+.muted { color: #6A5A45; }
+.portada { height: 245mm; display: flex; flex-direction: column; page-break-after: always; }
+.pestana { align-self: flex-start; background: #C9A66B; padding: 2mm 6mm; font-weight: 700; font-size: 9pt; }
+.carpeta { background: #C9A66B; padding: 10mm 10mm 8mm; }
+.carpeta h1 { font-size: 34pt; line-height: 1.05; }
+.carpeta .datos { margin-top: 5mm; border-top: 1px dashed #2A2018; padding-top: 3mm; font-size: 10pt; }
+.sello { display: inline-block; border: 2.5px solid #8E2A1C; color: #8E2A1C; padding: 2mm 5mm; font-weight: 700;
+         letter-spacing: .2em; transform: rotate(-4deg); margin-top: 12mm; font-size: 12pt; }
+.aviso { margin-top: auto; border: 1.5px solid #2A2018; padding: 4mm 5mm; font-size: 9pt; }
+table { width: 100%; border-collapse: collapse; font-size: 9pt; margin-bottom: 4mm; }
+th { text-align: left; border-bottom: 1.5px solid #2A2018; padding: 1.5mm 2mm; font-weight: 700; }
+td { border-bottom: 1px dotted #6A5A45; padding: 1.5mm 2mm; vertical-align: top; }
+.resumen td:first-child { width: 55%; }
+.ficha { border: 1px solid #C9B994; background: #FBF6EA; padding: 4mm 5mm; margin: 0 0 5mm; page-break-inside: avoid; }
+.ficha .cab { display: flex; justify-content: space-between; font-size: 8.5pt; color: #6A5A45; margin-bottom: 1.5mm; }
+.ficha .tit { font-weight: 700; font-size: 11pt; margin-bottom: 1.5mm; }
+.ficha dl { margin: 2mm 0 0; display: grid; grid-template-columns: 34mm 1fr; gap: 1mm 3mm; font-size: 9pt; }
+.ficha dt { color: #6A5A45; }
+.ficha dd { margin: 0; }
+.estado { font-weight: 700; letter-spacing: .12em; font-size: 8pt; border: 1.5px solid; padding: .5mm 2mm; }
+.estado.valido { color: #2F5D2A; } .estado.descartado { color: #8E2A1C; } .estado.pendiente { color: #6A5A45; }
+.salto { page-break-before: always; }
+code { font-family: "Courier Prime", monospace; font-size: 8pt; word-break: break-all; }
+</style>
+</head>
+<body>
+
+<section class="portada">
+  <div class="muted" style="font-size: 9pt; letter-spacing: .1em;">SABUESO · ARCHIVO DE FUENTES ABIERTAS</div>
+  <div style="margin-top: 40mm;">
+    <div class="pestana">EXP. Nº {{ caso.numero }}</div>
+    <div class="carpeta">
+      <h1>{{ caso.nombre|upper }}</h1>
+      <div class="datos">
+        Abierto: {{ caso.creado|fecha }}<br>
+        Búsquedas realizadas: {{ caso.resumen.busquedas }}<br>
+        Hallazgos: {{ caso.resumen.total }} ({{ caso.resumen.validos }} válidos · {{ caso.resumen.descartados }} descartados · {{ caso.resumen.pendientes }} pendientes)<br>
+        Informe generado: {{ generado|fecha }}
+      </div>
+    </div>
+    <div class="sello">INFORME OSINT</div>
+  </div>
+  <div class="aviso">
+    <b>Aviso de uso legítimo.</b> Este informe recoge únicamente información obtenida de fuentes abiertas mediante
+    herramientas automáticas. Una coincidencia de alias, correo o teléfono no prueba por sí sola que dos cuentas
+    pertenezcan a la misma persona. La responsabilidad sobre la búsqueda, la verificación y el uso de esta información
+    es exclusivamente de quien la realiza, que debe respetar la normativa de protección de datos aplicable.
+  </div>
+</section>
+
+<section>
+  <h2>1. Resumen</h2>
+  <table class="resumen">
+    <tr><th>Concepto</th><th>Valor</th></tr>
+    <tr><td>Hallazgos válidos (verificados por el analista)</td><td>{{ caso.resumen.validos }}</td></tr>
+    <tr><td>Hallazgos pendientes de revisar</td><td>{{ caso.resumen.pendientes }}{% if not incluye_pendientes %} (no incluidos){% endif %}</td></tr>
+    <tr><td>Hallazgos descartados</td><td>{{ caso.resumen.descartados }}{% if not incluye_descartados %} (no incluidos){% endif %}</td></tr>
+  </table>
+  {% if caso.notas %}<h3>Notas del analista</h3><p style="white-space: pre-wrap;">{{ caso.notas }}</p>{% endif %}
+
+  <h3>Cómo se ha obtenido la información</h3>
+  <p>Cada búsqueda lanza una o varias herramientas de código abierto, cada una en un contenedor aislado que se borra
+  al terminar. Las herramientas consultan servicios públicos (perfiles, formularios de registro, bases de filtraciones
+  y planes de numeración) y Sabueso normaliza sus resultados en fichas. La confianza es una estimación: parte de cómo
+  detecta cada herramienta el dato y sube cuando varias herramientas coinciden. Las búsquedas encadenadas solo se
+  lanzaron cuando el analista eligió «seguir esta pista».</p>
+
+  <h2 style="margin-top: 8mm;">2. Registro de búsquedas</h2>
+  <table>
+    <tr><th>Fecha</th><th>Tipo</th><th>Valor</th><th>Herramientas</th><th>Hallazgos</th><th>Origen</th></tr>
+    {% for b in caso.busquedas|reverse %}
+    <tr>
+      <td>{{ b.creado|fecha }}</td><td>{{ TIPOS.get(b.tipo, b.tipo) }}</td><td>{{ b.valor }}</td>
+      <td>{% for e in b.ejecuciones %}{{ e.nombre }}{% if e.estado == 'error' %} (error){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{{ b.n_hallazgos }}</td>
+      <td>{% if b.origen %}Pista de la ficha {{ '%03d'|format(caso.id) }}-{{ b.origen.orden }}{% else %}Manual{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+
+{% if relacionados %}
+<section class="salto">
+  <h2>Identidades relacionadas</h2>
+  <p class="muted">Alias, correos, teléfonos y nombres que aparecen en las fichas no descartadas de cada búsqueda,
+  con las herramientas que los respaldan. Que un dato aparezca aquí no prueba que sea de la misma persona.</p>
+  {% for b in caso.busquedas|reverse %}{% set r = relacionados.get(b.id) %}
+  {% if r and (r.alias or r.correo or r.telefono or r.nombre) %}
+  <h3>{{ TIPOS.get(b.tipo, b.tipo) }}: {{ b.valor }}</h3>
+  <table>
+    <tr><th>Tipo</th><th>Valor</th><th>Herramientas</th><th>Fichas</th><th>¿Buscado?</th></tr>
+    {% for t, nombre_t in [("nombre", "Nombre"), ("alias", "Alias"), ("correo", "Correo"), ("telefono", "Teléfono")] %}
+    {% for e in r[t] %}
+    <tr><td>{{ nombre_t }}</td><td>{{ e.valor }}</td><td>{{ e.herramientas|join(', ') }}</td>
+      <td>{% for o in e.fichas[:8] %}{{ '%03d'|format(caso.id) }}-{{ o }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{% if t == 'nombre' %}—{% elif e.ya_buscado %}Sí{% else %}No{% endif %}</td></tr>
+    {% endfor %}{% endfor %}
+  </table>
+  {% endif %}{% endfor %}
+</section>
+{% endif %}
+
+{% set secciones = [("valido", "Hallazgos válidos"), ("pendiente", "Hallazgos pendientes de revisar"), ("descartado", "Hallazgos descartados")] %}
+{% set ns = namespace(n=2) %}
+{% for clave, titulo in secciones %}
+{% if grupos[clave] %}
+{% set ns.n = ns.n + 1 %}
+<section class="salto">
+  <h2>{{ ns.n }}. {{ titulo }}</h2>
+  {% for h in grupos[clave] %}
+  <div class="ficha">
+    <div class="cab"><span>Ficha nº {{ '%03d'|format(caso.id) }}-{{ h.orden }} · {{ h.herramienta }}</span>
+      <span class="estado {{ h.estado }}">{{ {'valido': 'VÁLIDO', 'descartado': 'DESCARTADO', 'pendiente': 'PENDIENTE'}[h.estado] }}</span></div>
+    <div class="tit">{{ h.titulo }}</div>
+    {% if h.detalle %}<div>{{ h.detalle }}</div>{% endif %}
+    <dl>
+      <dt>Qué se encontró</dt><dd>{{ h.tipo|replace('_', ' ')|capitalize }}</dd>
+      <dt>Cómo</dt><dd>{{ h.herramienta }} al buscar {{ TIPOS.get(h.busqueda_tipo, h.busqueda_tipo)|lower }} «{{ h.busqueda_valor }}» ({{ h.creado|fecha }})</dd>
+      <dt>Quién lo publicó</dt><dd>{{ h.publicado_por or 'Desconocido' }}</dd>
+      <dt>Confianza</dt><dd>{{ h.confianza_texto }} ({{ h.confianza_final }} %){% if h.corroborado_por %} · corroborado por {{ h.corroborado_por|join(', ') }}{% endif %}</dd>
+      {% if h.url %}<dt>URL</dt><dd><a href="{{ h.url }}">{{ h.url }}</a></dd>{% endif %}
+      {% set otras = h.fuentes|reject('equalto', h.url)|list %}
+      {% if otras %}<dt>Fuentes</dt><dd>{% for f in otras[:12] %}{% if f.startswith('http') %}<a href="{{ f }}">{{ f }}</a>{% else %}{{ f }}{% endif %}<br>{% endfor %}{% if otras|length > 12 %}… y {{ otras|length - 12 }} más{% endif %}</dd>{% endif %}
+      {% if h.datos and h.datos.consultar %}<dt>Contraseña</dt><dd>Filtrada (no incluida en el informe). Consultable en:
+        {% for c in h.datos.consultar %}<a href="{{ c.url }}">{{ c.nombre }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+      {% if h.nota %}<dt>Nota</dt><dd>{{ h.nota }}</dd>{% endif %}
+    </dl>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+{% endfor %}
+
+<section class="salto">
+  <h2>Anexo técnico</h2>
+  <p class="muted">Comandos ejecutados y su resultado, para poder reproducir cada búsqueda.</p>
+  <table>
+    <tr><th>Herramienta</th><th>Inicio</th><th>Fin</th><th>Estado</th><th>Comando</th></tr>
+    {% for b in caso.busquedas|reverse %}{% for e in b.ejecuciones %}
+    <tr><td>{{ e.nombre }}</td><td>{{ e.inicio|fecha }}</td><td>{{ e.fin|fecha }}</td>
+      <td>{{ e.estado }}{% if e.error %}: {{ e.error[:160] }}{% endif %}{% for a in e.avisos or [] %}<br><span class="muted">{{ a[:200] }}</span>{% endfor %}</td>
+      <td><code>{{ e.comando or '' }}</code></td></tr>
+    {% endfor %}{% endfor %}
+  </table>
+</section>
+</body>
+</html>

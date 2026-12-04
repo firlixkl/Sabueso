@@ -1,0 +1,91 @@
+# Sabueso · herramienta OSINT local
+#
+# `docker compose up -d` arranca SOLO la web. Las herramientas (perfil
+# "herramientas") no se quedan encendidas: la web crea un contenedor efímero
+# de cada una cuando lanzas una búsqueda y lo borra al terminar.
+# Para construirlas: ./sabueso.sh construir
+
+name: sabueso
+
+x-herramienta: &herramienta
+  profiles: ["herramientas"]
+  env_file:
+    - path: config/credenciales.env
+      required: false
+  network_mode: bridge
+
+services:
+  web:
+    build: ./web
+    image: sabueso/web:latest
+    container_name: sabueso-web
+    restart: unless-stopped
+    # sabueso.sh rellena estas variables para que data/ sea de tu usuario
+    # y la web pueda usar el socket de Docker (grupo docker).
+    user: "${SABUESO_UID:-0}:${SABUESO_DOCKER_GID:-0}"
+    ports:
+      - "127.0.0.1:${SABUESO_PUERTO:-8000}:8000"   # solo accesible desde este equipo
+    volumes:
+      - ./data:/data
+      # La web usa Docker para lanzar las herramientas bajo demanda.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Misma hora local que el equipo (fechas de la web y del informe)
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - path: config/credenciales.env
+        required: false
+
+  maigret:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: maigret/Dockerfile }
+    image: sabueso/maigret:latest
+  sherlock:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: sherlock/Dockerfile }
+    image: sabueso/sherlock:latest
+  whatsmyname:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: whatsmyname/Dockerfile }
+    image: sabueso/whatsmyname:latest
+  holehe:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: holehe/Dockerfile }
+    image: sabueso/holehe:latest
+  ghunt:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: ghunt/Dockerfile }
+    image: sabueso/ghunt:latest
+    volumes:
+      - ghunt:/root/.malfrats
+  h8mail:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: h8mail/Dockerfile }
+    image: sabueso/h8mail:latest
+  phoneinfoga:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: phoneinfoga/Dockerfile }
+    image: sabueso/phoneinfoga:latest
+  ignorant:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: ignorant/Dockerfile }
+    image: sabueso/ignorant:latest
+
+  filtraciones:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: filtraciones/Dockerfile }
+    image: sabueso/filtraciones:latest
+  perfiles:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: perfiles/Dockerfile }
+    image: sabueso/perfiles:latest
+  buscaweb:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: buscaweb/Dockerfile }
+    image: sabueso/buscaweb:latest
+
+volumes:
+  ghunt:
+    # Lo crea sabueso.sh (y la web, si hiciera falta): así Compose y la web
+    # comparten la misma sesión de GHunt sin avisos.
+    name: sabueso_ghunt
+    external: true

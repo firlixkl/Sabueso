@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sabueso · archivo de fuentes abiertas</title>
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="/static/app.css">
+<script>
+  // Aplica el tema antes de pintar para evitar parpadeos.
+  (function () {
+    var t = localStorage.getItem("sabueso.tema");
+    if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
+    document.documentElement.dataset.tema = t;
+  })();
+</script>
+</head>
+<body>
+<header class="cabecera">
+  <div class="marca">
+    <button class="logo" id="ir-casos" type="button" title="Volver al archivo">SABUESO</button>
+    <span class="lema">Archivo de fuentes abiertas</span>
+  </div>
+  <nav aria-label="Secciones">
+    <button class="pestana-nav activa" type="button" id="nav-personas">Personas</button>
+    <button class="pestana-nav" type="button" disabled title="Próximamente">Empresas <span class="prox">próximamente</span></button>
+    <button class="pestana-nav" type="button" id="nav-casos">Casos</button>
+    <button class="pestana-nav" type="button" id="nav-conexiones">Conexiones</button>
+    <button class="tema" id="tema" type="button" aria-label="Cambiar entre modo claro y oscuro"></button>
+  </nav>
+</header>
+
+<div class="cuerpo">
+  <aside class="lateral" id="lateral"></aside>
+  <main id="principal"></main>
+</div>
+
+<dialog id="dlg-aviso">
+  <h2>Aviso de uso legítimo</h2>
+  <p>Sabueso reúne información de fuentes abiertas con herramientas automáticas. Una coincidencia de alias,
+  correo o teléfono <b>no prueba</b> que dos cuentas sean de la misma persona: revisa cada ficha antes de darla por válida.</p>
+  <p>La responsabilidad sobre la búsqueda y el uso de los resultados es de quien la realiza, que debe tener
+  un motivo legítimo y respetar la normativa de protección de datos.</p>
+  <div class="pie"><button class="boton-simple" id="aceptar-aviso" type="button">ENTENDIDO</button></div>
+</dialog>
+
+<dialog id="dlg-confirmar">
+  <h2 id="conf-titulo"></h2>
+  <p id="conf-texto"></p>
+  <div id="conf-extra"></div>
+  <div class="pie">
+    <button class="boton-simple" type="button" data-r="no">CANCELAR</button>
+    <button class="boton-peligro" type="button" data-r="si" id="conf-si">CONFIRMAR</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-registro">
+  <h2>Registro técnico</h2>
+  <pre id="registro-texto"></pre>
+  <div class="pie"><button class="boton-simple" type="button" data-r="no">CERRAR</button></div>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
