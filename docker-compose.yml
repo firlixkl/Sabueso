@@ -1,6 +1,6 @@
 # Sabueso · herramienta OSINT local
 #
-# `docker compose up -d` arranca SOLO la web. Las herramientas (perfil
+# `docker compose up -d` arranca la web y el buscador local (SearXNG). Las herramientas (perfil
 # "herramientas") no se quedan encendidas: la web crea un contenedor efímero
 # de cada una cuando lanzas una búsqueda y lo borra al terminar.
 # Para construirlas: ./sabueso.sh construir
@@ -34,6 +34,22 @@ services:
     env_file:
       - path: config/credenciales.env
         required: false
+    depends_on:
+      searxng: { condition: service_started, required: false }
+
+  # Buscador local para la búsqueda por nombre. No publica ningún puerto: solo lo
+  # alcanzan las herramientas de Sabueso por la red interna "sabueso_buscador".
+  searxng:
+    image: searxng/searxng:latest
+    container_name: sabueso-searxng
+    restart: unless-stopped
+    environment:
+      GRANIAN_HOST: 0.0.0.0          # solo IPv4: funciona aunque el equipo tenga IPv6 desactivado
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-sabueso-buscador-local}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks: [buscador]
+    mem_limit: 512m
 
   maigret:
     <<: *herramienta
@@ -82,6 +98,15 @@ services:
     <<: *herramienta
     build: { context: ./tools, dockerfile: buscaweb/Dockerfile }
     image: sabueso/buscaweb:latest
+  # Búsqueda por nombre (cinco fuentes, misma imagen). La web la lanza en la red del buscador.
+  nombre:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: nombre/Dockerfile }
+    image: sabueso/nombre:latest
+
+networks:
+  buscador:
+    name: sabueso_buscador
 
 volumes:
   ghunt:

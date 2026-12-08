@@ -20,12 +20,12 @@ case "${1:-ayuda}" in
     requiere_docker; preparar_datos; entorno_compose
     shift
     # shellcheck disable=SC2086,SC2048
-    construir --pull ${*:-web $HERRAMIENTAS}
+    construir --pull ${*:-web searxng $HERRAMIENTAS}
     [ -z "$FALLIDAS" ] || fallo "No se construyeron:$FALLIDAS"
     ;;
-  arrancar)    requiere_docker; preparar_datos; entorno_compose; dc up -d web && bien "http://127.0.0.1:$(puerto)" ;;
-  parar)       requiere_docker; entorno_compose; dc stop web ;;
-  reiniciar)   requiere_docker; preparar_datos; entorno_compose; dc up -d --force-recreate web ;;
+  arrancar)    requiere_docker; preparar_datos; entorno_compose; dc up -d $SERVICIOS && bien "http://127.0.0.1:$(puerto)" ;;
+  parar)       requiere_docker; entorno_compose; dc stop $SERVICIOS ;;
+  reiniciar)   requiere_docker; preparar_datos; entorno_compose; dc up -d --force-recreate $SERVICIOS ;;
   registro)    requiere_docker; entorno_compose; dc logs -f --tail 100 web ;;
   ghunt-login)
     requiere_docker; entorno_compose

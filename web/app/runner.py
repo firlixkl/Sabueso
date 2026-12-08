@@ -1,11 +1,13 @@
 """Lanza cada herramienta en un contenedor efímero y guarda sus hallazgos."""
 import json
 import os
+import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import docker
-from docker.errors import DockerException, ImageNotFound
+from docker.errors import DockerException, ImageNotFound, NotFound
 
 from . import ajustes, db
 
@@ -41,8 +43,23 @@ HERRAMIENTAS = {
                  "descripcion": "Comprueba si el teléfono está asociado a Instagram, Snapchat o Amazon.",
                  "entorno": ["REGION_TELEFONO"]},
 }
+# Búsqueda por nombre: una misma imagen (sabueso/nombre) con cinco fuentes, que pasan
+# por el buscador local SearXNG. Cada fuente es una herramienta para poder elegirla.
+NOMBRE = {
+    "web": ("Web general", "Busca el nombre (y sus variantes) en la web con el buscador local SearXNG."),
+    "linkedin": ("LinkedIn", "Perfiles profesionales de LinkedIn con ese nombre: cargo, empresa y ciudad."),
+    "oficial": ("Boletines y BORME", "BOE, boletines autonómicos y provinciales, y cargos en empresas (BORME)."),
+    "documentos": ("Documentos", "PDF y documentos públicos donde aparece el nombre (listas, actas, currículos…)."),
+    "redes": ("Redes sociales", "Cuentas de Facebook, Instagram, X y TikTok con ese nombre."),
+}
+RED_BUSCADOR = "sabueso_buscador"
+CONTENEDOR_BUSCADOR = "sabueso-searxng"
+for _f, (_n, _d) in NOMBRE.items():
+    HERRAMIENTAS[f"nombre_{_f}"] = {"nombre": _n, "tipos": ["nombre"], "timeout": 300, "descripcion": _d,
+                                    "imagen": "sabueso/nombre:latest", "red": RED_BUSCADOR,
+                                    "fijo": {"SABUESO_FUENTE": _f}}
 for _k, _h in HERRAMIENTAS.items():
-    _h["imagen"] = f"sabueso/{_k}:latest"
+    _h.setdefault("imagen", f"sabueso/{_k}:latest")
 HERRAMIENTAS["maigret"]["entorno"] = ["MAIGRET_TOP_SITES"]
 HERRAMIENTAS["h8mail"]["requiere"] = "Necesita al menos una clave de filtraciones"
 HERRAMIENTAS["ghunt"]["requiere"] = "Necesita conectar una cuenta de Google"
@@ -78,7 +95,19 @@ def disponibles():
 
 
 def _entorno(h):
-    return ajustes.entorno(h.get("entorno", []))
+    return {**ajustes.entorno(h.get("entorno", [])), **h.get("fijo", {})}
+
+
+def _buscador_listo():
+    """Comprueba que SearXNG está encendido (y lo enciende si estaba parado)."""
+    try:
+        ct = cliente().containers.get(CONTENEDOR_BUSCADOR)
+    except NotFound:
+        raise RuntimeError("El buscador local (SearXNG) no está instalado. Ejecuta ./sabueso.sh arrancar "
+                           "para crearlo y vuelve a buscar.")
+    if ct.status != "running":
+        ct.start()
+        time.sleep(6)  # SearXNG tarda unos segundos en aceptar consultas
 
 
 # ---------- Sesión de GHunt (desde la web) ----------
@@ -138,19 +167,33 @@ def lanzar(ejecucion_id: int):
 
 
 def _ejecutar(ejecucion_id: int):
-    e = db.una("SELECT e.*, b.tipo, b.valor, b.caso_id FROM ejecuciones e "
+    e = db.una("SELECT e.*, b.tipo, b.valor, b.extra, b.caso_id FROM ejecuciones e "
                "JOIN busquedas b ON b.id = e.busqueda_id WHERE e.id = ?", ejecucion_id)
     if not e:
         return  # se borró antes de empezar
     h = HERRAMIENTAS[e["herramienta"]]
-    comando = f"docker run --rm {h['imagen']} {e['tipo']} {e['valor']}"
+    args = [e["tipo"], e["valor"]]
+    if e.get("extra"):
+        args.append(json.dumps(e["extra"], ensure_ascii=False))
+    fijo = "".join(f"-e {k}={v} " for k, v in h.get("fijo", {}).items())
+    red = f"--network {h['red']} " if h.get("red") else ""
+    comando = f"docker run --rm {red}{fijo}{h['imagen']} " + " ".join(
+        a if re.fullmatch(r"[\w@.+\-]+", a) else "'" + a.replace("'", "'\\''") + "'" for a in args)
     db.ejecutar("UPDATE ejecuciones SET estado='ejecutando', inicio=?, comando=? WHERE id=?",
                 db.ahora(), comando, ejecucion_id)
     ct = None
+    entorno = _entorno(h)
+    if h.get("fijo", {}).get("SABUESO_FUENTE"):  # qué otras fuentes de nombre se lanzaron a la vez
+        hermanas = db.todas("SELECT herramienta FROM ejecuciones WHERE busqueda_id=?", e["busqueda_id"])
+        entorno["SABUESO_FUENTES_ACTIVAS"] = ",".join(
+            HERRAMIENTAS[x["herramienta"]]["fijo"]["SABUESO_FUENTE"] for x in hermanas
+            if HERRAMIENTAS.get(x["herramienta"], {}).get("fijo"))
     try:
+        if h.get("red"):
+            _buscador_listo()
         ct = cliente().containers.run(
-            h["imagen"], [e["tipo"], e["valor"]], detach=True,
-            environment=_entorno(h), volumes=h.get("volumenes"),
+            h["imagen"], args, detach=True, network=h.get("red"),
+            environment=entorno, volumes=h.get("volumenes"),
             labels={"sabueso.ejecucion": str(ejecucion_id)},
             name=f"sabueso-ejecucion-{ejecucion_id}", mem_limit="1g",
         )

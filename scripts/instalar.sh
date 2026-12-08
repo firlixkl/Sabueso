@@ -207,7 +207,7 @@ describir() {  # texto que se enseña en el plan y antes de cada paso
     instalar_compose) echo "Instalar Docker Compose $COMPOSE_DESCARGA (descarga oficial de GitHub, con su suma SHA-256 comprobada)" ;;
     cambiar_puerto)   echo "Cambiar el puerto de la web a $PUERTO_NUEVO en config/credenciales.env" ;;
     arreglar_datos)   echo "Pasar la carpeta data/ a tu usuario («$YO_USUARIO»)" ;;
-    construir_imagenes) echo "Construir las 12 imágenes de Sabueso$( [ "$IMAGENES" -gt 0 ] && echo " (las existentes se actualizan)")" ;;
+    construir_imagenes) echo "Construir las 13 imágenes de Sabueso y descargar el buscador SearXNG$( [ "$IMAGENES" -gt 0 ] && echo " (las existentes se actualizan)")" ;;
     arrancar_web)     echo "Arrancar la web en http://127.0.0.1:${PUERTO_NUEVO:-$PUERTO}" ;;
   esac
 }
@@ -349,14 +349,15 @@ hacer_construir_imagenes() {
   preparar_datos
   entorno_compose
   # shellcheck disable=SC2086
-  construir web $HERRAMIENTAS
+  construir web searxng $HERRAMIENTAS
   HECHO+=("Imágenes de Sabueso construidas")
 }
 
 hacer_arrancar_web() {
   entorno_compose
-  dc up -d web
-  HECHO+=("Web en marcha")
+  # shellcheck disable=SC2086
+  dc up -d $SERVICIOS
+  HECHO+=("Web y buscador local en marcha")
 }
 
 # ---------- Orden «instalar» ----------
