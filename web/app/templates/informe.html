@@ -95,7 +95,7 @@ code { font-family: "Courier Prime", monospace; font-size: 8pt; word-break: brea
     <tr><th>Fecha</th><th>Tipo</th><th>Valor</th><th>Herramientas</th><th>Hallazgos</th><th>Origen</th></tr>
     {% for b in caso.busquedas|reverse %}
     <tr>
-      <td>{{ b.creado|fecha }}</td><td>{{ TIPOS.get(b.tipo, b.tipo) }}</td><td>{{ b.valor }}</td>
+      <td>{{ b.creado|fecha }}</td><td>{{ TIPOS.get(b.tipo, b.tipo) }}</td><td>{{ b.valor }}{% set x = b.extra or {} %}{% set ctx = [x.ciudad, x.empresa, x.profesion]|select|list %}{% if ctx %}<br><span class="muted">{{ ctx|join(' · ') }}</span>{% endif %}</td>
       <td>{% for e in b.ejecuciones %}{{ e.nombre }}{% if e.estado == 'error' %} (error){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
       <td>{{ b.n_hallazgos }}</td>
       <td>{% if b.origen %}Pista de la ficha {{ '%03d'|format(caso.id) }}-{{ b.origen.orden }}{% else %}Manual{% endif %}</td>

@@ -7,8 +7,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install -r requirements.txt
-COPY app ./app
-COPY static ./static
+# Legibles para cualquier usuario: la web no se ejecuta como root
+COPY --chmod=755 app ./app
+COPY --chmod=755 static ./static
 ENV SABUESO_DB=/data/sabueso.db
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

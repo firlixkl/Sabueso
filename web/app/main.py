@@ -1,4 +1,5 @@
 """Sabueso · API y web local."""
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -39,7 +40,8 @@ class CasoCambio(BaseModel):
 
 class BusquedaNueva(BaseModel):
     tipo: str
-    valor: str
+    valor: str = ""
+    datos: dict | None = None  # búsqueda por nombre: nombre, apellido1, apellido2, ciudad, empresa…
     herramientas: list[str] | None = None
     origen_hallazgo_id: int | None = None
 
@@ -186,6 +188,7 @@ def ver_caso(caso_id: int):
         if b["origen_hallazgo_id"]:
             o = db.una("SELECT orden, titulo FROM hallazgos WHERE id=?", b["origen_hallazgo_id"])
             b["origen"] = o
+        b["enlaces"] = analisis.enlaces_preparados(b)
     return {**c, "resumen": _resumen(caso_id), "busquedas": bs}
 
 
@@ -236,8 +239,19 @@ def restablecer(d: Confirmacion):
 @app.post("/api/casos/{caso_id}/busquedas", status_code=201)
 def buscar(caso_id: int, d: BusquedaNueva):
     _caso(caso_id)
-    valor = analisis.normalizar(d.tipo, d.valor)
-    error = analisis.validar(d.tipo, valor)
+    extra = {}
+    if d.tipo == "nombre":
+        campos = d.datos
+        if not campos:  # sin campos (p. ej. desde una pista): «Nombre Apellido1 Apellido2»
+            v = analisis.normalizar("nombre", d.valor)
+            error = analisis.validar("nombre", v)
+            if error:
+                raise HTTPException(422, error)
+            campos = analisis.separar_nombre(v)
+        error, extra, valor = analisis.datos_nombre(campos)
+    else:
+        valor = analisis.normalizar(d.tipo, d.valor)
+        error = analisis.validar(d.tipo, valor)
     if error:
         raise HTTPException(422, error)
     posibles = [k for k, h in runner.HERRAMIENTAS.items() if d.tipo in h["tipos"]]
@@ -248,8 +262,10 @@ def buscar(caso_id: int, d: BusquedaNueva):
                                            d.origen_hallazgo_id, caso_id):
         raise HTTPException(422, "La pista de origen no pertenece a este caso.")
     with db.tx() as c:
-        bid = c.execute("INSERT INTO busquedas (caso_id, tipo, valor, origen_hallazgo_id, creado) VALUES (?,?,?,?,?)",
-                        (caso_id, d.tipo, valor, d.origen_hallazgo_id, db.ahora())).lastrowid
+        bid = c.execute("INSERT INTO busquedas (caso_id, tipo, valor, extra, origen_hallazgo_id, creado) "
+                        "VALUES (?,?,?,?,?,?)",
+                        (caso_id, d.tipo, valor, json.dumps(extra, ensure_ascii=False), d.origen_hallazgo_id,
+                         db.ahora())).lastrowid
         ids = [c.execute("INSERT INTO ejecuciones (busqueda_id, herramienta) VALUES (?,?)", (bid, k)).lastrowid
                for k in elegidas]
     for i in ids:
@@ -284,7 +300,7 @@ def hallazgos(caso_id: int, busqueda_id: int | None = None):
 @app.get("/api/casos/{caso_id}/relacionados")
 def relacionados(caso_id: int):
     _caso(caso_id)
-    return analisis.relacionados(_hallazgos(caso_id))
+    return analisis.relacionados(_hallazgos(caso_id), db.todas("SELECT tipo, valor FROM busquedas WHERE caso_id=?", caso_id))
 
 
 @app.patch("/api/hallazgos/{hallazgo_id}")
@@ -306,7 +322,7 @@ def informe_pdf(caso_id: int, pendientes: bool = True, descartados: bool = False
     caso = ver_caso(caso_id)
     hs = _hallazgos(caso_id)
     pdf = informe.generar(caso, hs, pendientes=pendientes, descartados=descartados,
-                          relacionados=analisis.relacionados(hs))
+                          relacionados=analisis.relacionados(hs, caso["busquedas"]))
     nombre = f"Sabueso_{caso['numero']}.pdf"
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})

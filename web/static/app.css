@@ -92,6 +92,39 @@ h2 { margin: 0; font-family: var(--maquina); font-weight: 400; font-size: 22px; 
 .flecha { height: 42px; padding: 0 30px 0 24px; border: none; background: var(--ink); color: var(--card);
   font-weight: 700; letter-spacing: .08em; clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%); }
 .flecha:hover:not(:disabled) { background: var(--sepia); }
+/* Búsqueda por nombre */
+.nombre-campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 22px; }
+.nombre-campo { display: flex; flex-direction: column; gap: 2px; }
+.nombre-campo .rotulo { font-size: 11px; color: var(--muted); letter-spacing: .1em; }
+.nombre-campo .opcional { letter-spacing: 0; text-transform: none; opacity: .75; }
+.afinar { margin-top: 14px; font-size: 13px; }
+.afinar > summary { cursor: pointer; color: var(--sepia); display: flex; gap: 8px; align-items: baseline; list-style: none; }
+.afinar > summary::-webkit-details-marker { display: none; }
+.afinar > summary::before { content: "+"; font-weight: 700; width: 10px; }
+.afinar[open] > summary::before { content: "−"; }
+.afinar-resumen { color: var(--ink); font-size: 12px; }
+.afinar[open] .afinar-resumen { display: none; }
+.nombre-contexto { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 18px;
+  margin-top: 8px; padding: 10px 12px; border-left: 2px solid var(--card-line); }
+.nombre-contexto label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+.consulta .nombre-contexto input[type=text] { height: 30px; font-size: 15px; }
+.pie-consulta { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px;
+  padding-top: 12px; border-top: 1px dashed var(--card-line); }
+.opciones { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.opcion { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.opcion input { accent-color: var(--sepia); }
+.rotulo-fila { font-size: 11px; color: var(--muted); letter-spacing: .1em; display: inline-flex; gap: 6px; align-items: center; }
+.fila-herr { display: flex; gap: 14px; align-items: baseline; margin-top: 12px; }
+.fila-herr .rotulo-fila { flex-shrink: 0; min-width: 96px; }
+.fila-herr .herramientas { margin-top: 0; }
+.opciones .rotulo-fila { min-width: 96px; }
+.ayuda { display: inline-flex; justify-content: center; align-items: center; width: 15px; height: 15px; border-radius: 50%;
+  border: 1px solid var(--muted); color: var(--muted); font-size: 10px; font-weight: 700; cursor: help; letter-spacing: 0; }
+.ayuda:hover, .ayuda:focus { color: var(--ink); border-color: var(--ink); }
+.preparadas { border: 1.5px dashed var(--sepia); padding: 6px 10px; font-size: 12px; margin: 6px 0; }
+.preparadas summary { cursor: pointer; font-weight: 700; color: var(--sepia); letter-spacing: .04em; }
+.preparadas ul { margin: 4px 0; padding-left: 16px; columns: 2 320px; }
+.preparadas li { break-inside: avoid; margin-bottom: 3px; }
 .herramientas { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 13px; }
 .herramientas label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .herramientas input { accent-color: var(--sepia); }
@@ -102,6 +135,13 @@ h2 { margin: 0; font-family: var(--maquina); font-weight: 400; font-size: 22px; 
 .barra { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 13px; color: var(--muted); }
 .filtro { background: none; border: 0; padding: 2px 0; color: var(--muted); border-bottom: 1.5px solid transparent; }
 .filtro.activo { color: var(--ink); font-weight: 700; border-bottom-color: var(--ink); }
+.fuentes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip-fuente { border: 1.5px dashed var(--muted); background: none; color: var(--muted); padding: 1px 8px; font-size: 12px;
+  text-decoration: line-through; }
+.chip-fuente.activa { border-style: solid; border-color: var(--ink); color: var(--ink); text-decoration: none; }
+.registro-busqueda { font-size: 12px; margin: 4px 0 6px; }
+.registro-busqueda summary { cursor: pointer; color: var(--muted); }
+.relacionados > summary { cursor: pointer; }
 .barra select { background: var(--card); border: 1px solid var(--card-line); padding: 2px 6px; }
 
 /* ---------- Grupos de búsqueda ---------- */
@@ -190,6 +230,8 @@ dialog input[type=text] { width: 100%; height: 36px; border: none; border-bottom
   .marca .lema { display: none; }
   main { padding: 18px 14px 40px; }
   .consulta-fila { flex-wrap: wrap; }
+  .nombre-campos, .nombre-contexto { grid-template-columns: 1fr 1fr; }
+  .fila-herr { flex-direction: column; gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { .en-curso { animation: none; } }
 

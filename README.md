@@ -1,6 +1,6 @@
 # Sabueso
 
-Herramienta OSINT local para investigar **personas** a partir de un alias, un correo o un teléfono.
+Herramienta OSINT local para investigar **personas** a partir de su nombre y apellidos, un alias, un correo o un teléfono.
 Todo funciona en este equipo: una web en `http://127.0.0.1:8000` y una herramienta por contenedor de Docker,
 que solo se enciende mientras busca.
 
@@ -50,7 +50,7 @@ permiso. Si la carpeta está en una carpeta compartida de la máquina virtual (`
 
 No hace falta `sudo` para ejecutar `sabueso.sh`: ya lo pide él cuando lo necesita.
 
-La primera instalación tarda varios minutos: descarga y construye 12 imágenes. Si alguna herramienta no se puede
+La primera instalación tarda varios minutos: descarga y construye 13 imágenes, más el buscador local SearXNG. Si alguna herramienta no se puede
 construir, la web arranca igual y al final se indica cuál falló, para reintentarla con `./sabueso.sh construir <nombre>`.
 
 **Otros sistemas** (Fedora, Arch…): instala tú Docker y Docker Compose 2.24 o superior siguiendo
@@ -130,17 +130,25 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
 ## Cómo se usa
 
 1. **Archivo de casos** → crea un caso (p. ej. «Paco Pérez»). Cada caso es una carpeta.
-2. **Nueva consulta** → pestaña *Alias*, *Correo* o *Teléfono*, escribe el dato, marca las herramientas y pulsa **BUSCAR**.
+2. **Nueva consulta** → pestaña *Nombre*, *Alias*, *Correo* o *Teléfono*, escribe el dato, marca las herramientas y pulsa **BUSCAR**.
 
    | Dato | Herramientas |
    |---|---|
+   | Nombre | Web general, LinkedIn, Boletines y BORME, Documentos (PDF), Redes sociales. Todas usan el buscador local SearXNG |
    | Alias | Maigret, Sherlock, WhatsMyName |
    | Correo | Holehe (servicios donde está registrado), Filtraciones (brechas, fechas y datos expuestos), Perfiles enlazados (Gravatar, GitHub y alias sugerido), Búsqueda web, h8mail, GHunt |
    | Teléfono | PhoneInfoga (numeración), Búsqueda web (páginas que mencionan el número), Ignorant |
+   **Búsqueda por nombre.** Nombre y primer apellido son obligatorios; el segundo apellido, la ciudad, la empresa,
+   la profesión y el país son opcionales y sirven para separar a las personas que se llaman igual (si aparecen en la
+   misma página que el nombre, la ficha sube de confianza). Se reconocen las variantes habituales: con o sin tildes,
+   «Apellidos, Nombre» (como en el BOE), inicial y apellidos, y, si lo marcas, diminutivos (Paco por Francisco).
+   Además de las fichas, cada búsqueda trae **búsquedas preparadas** para abrir a mano: Google, Google Imágenes,
+   LinkedIn y Facebook con tu sesión, X, TikTok, BOE, BORME, PDF, Google Académico y esquelas.
 3. Cada resultado es una **ficha** con: herramienta, lo encontrado, URL de origen, quién lo publicó y nivel de confianza
    (sube cuando varias herramientas coinciden en el mismo sitio).
 4. Sella cada ficha como **VÁLIDO** o **DESCARTAR** (vuelve a pulsar para quitar el sello).
-5. **Pistas**: si una ficha contiene otro correo, alias o teléfono, aparece **SEGUIR ESTA PISTA**. Nunca se lanza sola:
+5. **Pistas**: si una ficha contiene otro correo, alias o teléfono, aparece **SEGUIR ESTA PISTA**. Si otra herramienta
+   encuentra el nombre real de una cuenta, en *Identidades relacionadas* puedes lanzar con él una búsqueda por nombre. Nunca se lanza sola:
    tú decides, y la nueva búsqueda queda enlazada a la ficha de origen.
 6. **EXPORTAR INFORME PDF**: portada, resumen, registro de búsquedas, fichas (qué, de dónde, cómo y quién lo publicó)
    y un anexo técnico con los comandos ejecutados.
@@ -151,7 +159,8 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
 ## Cómo está hecho
 
 ```
-docker-compose.yml        web + 11 herramientas (perfil "herramientas": no arrancan solas)
+docker-compose.yml        web + buscador SearXNG + 12 herramientas (perfil "herramientas": no arrancan solas)
+searxng/settings.yml      configuración del buscador local (sin puertos abiertos, red interna sabueso_buscador)
 sabueso.sh                órdenes de instalación y mantenimiento en Linux (código en scripts/)
 sabueso.bat / sabueso.ps1 lo mismo para Windows con Docker Desktop
 docker-compose.windows.yml ajustes que sabueso.ps1 añade en Windows (hora local por TZ)
@@ -190,8 +199,7 @@ tools/common/             contrato común: el contenedor imprime una línea @@SA
 
 ## Próximamente
 
-Búsqueda por nombre completo con SearXNG local y búsquedas preparadas (LinkedIn, BOE, PDF, redes), búsqueda inversa de
-imagen y EXIF, y un apartado de Empresas (dominio, IP, CIF/BORME, theHarvester).
+Búsqueda inversa de imagen y EXIF, y un apartado de Empresas (dominio, IP, CIF/BORME, theHarvester).
 
 ## Licencias de terceros
 

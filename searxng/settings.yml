@@ -1,0 +1,52 @@
+# Buscador local de Sabueso (SearXNG).
+# Solo lo usan las herramientas de búsqueda por nombre, por la red interna
+# "sabueso_buscador": no se publica ningún puerto en el equipo.
+# Se parte de la configuración por defecto de SearXNG y solo se cambia lo necesario.
+use_default_settings: true
+
+general:
+  instance_name: "Sabueso"
+
+search:
+  safe_search: 0
+  default_lang: "es-ES"
+  formats:
+    - html
+    - json          # Sabueso lee los resultados en JSON
+
+server:
+  limiter: false    # uso local: no limitar a las herramientas de Sabueso
+  public_instance: false
+  image_proxy: false
+
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 15.0
+
+# Buscadores web generales. En las versiones recientes de SearXNG casi todos vienen
+# apagados; se encienden los que mejor sirven para buscar personas en España.
+# Si alguno empieza a fallar, SearXNG lo aparta un rato y sigue con los demás.
+engines:
+  - name: google
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: duckduckgo
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: startpage
+    disabled: false
+    inactive: false
+  - name: mojeek
+    disabled: false
+    inactive: false
+  - name: qwant
+    disabled: false
+  - name: yahoo
+    disabled: false
+  # Piden una dirección de contacto y no aportan nada al buscar personas
+  - name: wikipedia
+    disabled: true
+  - name: wikidata
+    disabled: true
