@@ -62,7 +62,7 @@ for _f, (_n, _d) in NOMBRE.items():
                                     "fijo": {"SABUESO_FUENTE": _f}}
 # Búsqueda por imagen: una imagen (sabueso/imagen) con dos fuentes. La imagen se copia dentro del
 # contenedor antes de arrancarlo. Los metadatos se leen sin red; la búsqueda inversa envía la imagen
-# fuera y por eso viene desmarcada.
+# fuera: viene marcada, con aviso, y se puede desmarcar en cada búsqueda.
 HERRAMIENTAS["imagen_metadatos"] = {
     "nombre": "Metadatos (EXIF)", "tipos": ["imagen"], "timeout": 300, "imagen": "sabueso/imagen:latest",
     "sin_red": True, "archivo": True, "fijo": {"SABUESO_FUENTE": "metadatos"},
@@ -70,7 +70,7 @@ HERRAMIENTAS["imagen_metadatos"] = {
                    "Se ejecuta sin conexión: la imagen no sale del equipo."}
 HERRAMIENTAS["imagen_inversa"] = {
     "nombre": "Búsqueda inversa", "tipos": ["imagen"], "timeout": 400, "imagen": "sabueso/imagen:latest",
-    "archivo": True, "desmarcada": True, "fijo": {"SABUESO_FUENTE": "inversa"},
+    "archivo": True, "fijo": {"SABUESO_FUENTE": "inversa"},
     "aviso": "Envía la imagen a Yandex, Bing y TinEye.",
     "descripcion": "Páginas donde aparece la imagen según Yandex, Bing y TinEye. Envía la imagen a esos servicios."}
 # Búsqueda de empresas: una imagen (sabueso/empresa) con tres fuentes. BORME y directorios pasan por el

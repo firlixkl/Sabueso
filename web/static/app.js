@@ -349,7 +349,7 @@ function camposNombre() {
 
 AYUDA.empresa = "Escribe la denominación (mejor con su forma jurídica: SL, SA…) o el CIF. El BORME y los directorios se buscan con el buscador local; Sabueso descarga los BORME de boe.es y lee los nombramientos y ceses. Cada búsqueda trae además enlaces preparados (BOE, LibreBORME, Infocif, Registradores…).";
 AYUDA.dominio = "Escribe el dominio (o pega la URL de la web). Whois y DNS consultan los registros públicos del dominio; los subdominios salen de los certificados públicos (crt.sh). No se ataca ni se escanea la web.";
-AYUDA.imagen = "Los metadatos se leen sin conexión. La búsqueda inversa automática envía la imagen a Yandex, Bing y TinEye: márcala solo si no te importa que salga del equipo. Siempre tienes además búsquedas preparadas para hacerla a mano.";
+AYUDA.imagen = "Los metadatos se leen sin conexión. La búsqueda inversa automática envía la imagen a Yandex, Bing y TinEye: viene marcada; desmárcala si no quieres que la imagen salga del equipo. Siempre tienes además búsquedas preparadas para hacerla a mano.";
 
 function camposImagen() {
   let archivo = null;

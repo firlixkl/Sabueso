@@ -115,7 +115,7 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
      los programas de edición y **señales de manipulación** (miniatura interna distinta de la imagen, medidas que no
      cuadran, fechas de modificación, marca FBMD de Facebook) y lo que dice el nombre del archivo (WhatsApp, Telegram,
      capturas…). Si la imagen no tiene metadatos, la ficha lo dice: no es un fallo de la herramienta.
-   - **Búsqueda inversa** viene **desmarcada** porque envía la imagen a Yandex, Bing y TinEye. Distingue «consultado,
+   - **Búsqueda inversa** viene **marcada**; desmárcala si no quieres que la imagen salga a Yandex, Bing y TinEye. Distingue «consultado,
      sin coincidencias» de «no se pudo consultar» (captcha, bloqueo o cambio en la web del buscador).
    - Siempre hay **búsquedas preparadas** para hacerla a mano en Google Lens, Bing, Yandex, TinEye y FotoForensics
      (con URL, la imagen ya va cargada; con archivo, usa «Descargar el original» y arrástrala).
