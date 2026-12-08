@@ -118,6 +118,13 @@ h2 { margin: 0; font-family: var(--maquina); font-weight: 400; font-size: 22px; 
 .barra { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 13px; color: var(--muted); }
 .filtro { background: none; border: 0; padding: 2px 0; color: var(--muted); border-bottom: 1.5px solid transparent; }
 .filtro.activo { color: var(--ink); font-weight: 700; border-bottom-color: var(--ink); }
+.fuentes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip-fuente { border: 1.5px dashed var(--muted); background: none; color: var(--muted); padding: 1px 8px; font-size: 12px;
+  text-decoration: line-through; }
+.chip-fuente.activa { border-style: solid; border-color: var(--ink); color: var(--ink); text-decoration: none; }
+.registro-busqueda { font-size: 12px; margin: 4px 0 6px; }
+.registro-busqueda summary { cursor: pointer; color: var(--muted); }
+.relacionados > summary { cursor: pointer; }
 .barra select { background: var(--card); border: 1px solid var(--card-line); padding: 2px 6px; }
 
 /* ---------- Grupos de búsqueda ---------- */

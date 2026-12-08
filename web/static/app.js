@@ -14,7 +14,9 @@ const estado = {
   tipo: "nombre",
   rellenar: null, // datos para rellenar el formulario de nombre desde una pista
   filtro: "todos",
-  filtroHerr: "",
+  // Fuentes ocultas en los resultados y paneles plegados: se recuerdan entre visitas.
+  ocultas: new Set(JSON.parse(localStorage.getItem("sabueso.ocultas") || "[]")),
+  plegados: new Set(JSON.parse(localStorage.getItem("sabueso.plegados") || "[]")),
   filtroBusqueda: null,
   abiertos: new Set(),
   sondeo: null,
@@ -384,16 +386,26 @@ function pintarResultados() {
       "Elige el tipo de dato, escríbelo y pulsa BUSCAR. Cada herramienta se ejecuta en su propio contenedor y sus resultados aparecen aquí como fichas."));
     return;
   }
-  const herrs = [...new Set(estado.hallazgos.map((x) => x.herramienta))].sort();
+  const herrs = [...new Set([...estado.hallazgos.map((x) => x.herramienta),
+    ...c.busquedas.flatMap((b) => b.ejecuciones.map((e) => e.nombre))])].sort();
+  const porHerr = (x) => estado.hallazgos.filter((y) => y.herramienta === x).length;
+  const cambiarFuente = (x) => {
+    if (estado.ocultas.has(x)) estado.ocultas.delete(x); else estado.ocultas.add(x);
+    localStorage.setItem("sabueso.ocultas", JSON.stringify([...estado.ocultas]));
+    pintarResultados();
+  };
   const cuenta = (f) => estado.hallazgos.filter((x) => f === "todos" || x.estado === f).length;
   const filtros = [["todos", "Todas"], ["pendiente", "Pendientes"], ["valido", "Válidas"], ["descartado", "Descartadas"]];
   const barra = h("div", { class: "barra" },
     ...filtros.map(([k, t]) => h("button", { class: "filtro" + (estado.filtro === k ? " activo" : ""), type: "button",
       onclick: () => { estado.filtro = k; pintarResultados(); } }, `${t} (${cuenta(k)})`)),
-    h("label", {}, "Herramienta: ",
-      h("select", { onchange: (e) => { estado.filtroHerr = e.target.value; pintarResultados(); } },
-        h("option", { value: "" }, "todas"),
-        herrs.map((x) => h("option", { value: x, selected: x === estado.filtroHerr }, x)))),
+    h("div", { class: "fuentes", role: "group", "aria-label": "Qué fuentes mostrar" },
+      h("span", {}, "Mostrar:"),
+      herrs.map((x) => h("button", { class: "chip-fuente" + (estado.ocultas.has(x) ? "" : " activa"), type: "button",
+        "aria-pressed": String(!estado.ocultas.has(x)), title: estado.ocultas.has(x) ? "Oculta: pulsa para mostrarla" : "Pulsa para ocultarla",
+        onclick: () => cambiarFuente(x) }, `${x} (${porHerr(x)})`)),
+      estado.ocultas.size ? h("button", { class: "filtro", type: "button",
+        onclick: () => { estado.ocultas.clear(); localStorage.removeItem("sabueso.ocultas"); pintarResultados(); } }, "ver todas") : null),
     estado.filtroBusqueda ? h("button", { class: "filtro activo", type: "button",
       onclick: () => { estado.filtroBusqueda = null; pintarLateral(); pintarResultados(); } }, "✕ quitar filtro de búsqueda") : null);
 
@@ -407,11 +419,12 @@ function grupoBusqueda(b) {
   const fichas = estado.hallazgos
     .filter((x) => x.busqueda_id === b.id)
     .filter((x) => estado.filtro === "todos" || x.estado === estado.filtro)
-    .filter((x) => !estado.filtroHerr || x.herramienta === estado.filtroHerr)
+    .filter((x) => !estado.ocultas.has(x.herramienta))
     .sort((a, z) => z.confianza_final - a.confianza_final || a.orden - z.orden);
   const det = h("details", { class: "grupo", open: estado.abiertos.has(b.id) || !!estado.filtroBusqueda });
   det.addEventListener("toggle", () => { if (det.open) estado.abiertos.add(b.id); else estado.abiertos.delete(b.id); });
-  const estados = b.ejecuciones.map((e) => {
+  const visibles = b.ejecuciones.filter((e) => !estado.ocultas.has(e.nombre));
+  const estados = visibles.map((e) => {
     let marca, cls = "";
     if (e.estado === "ok") { marca = "[hecho]"; cls = "ok"; }
     else if (e.estado === "error") { marca = "[error]"; cls = "err"; }
@@ -420,8 +433,8 @@ function grupoBusqueda(b) {
     return h("span", { class: cls }, `${e.nombre} ${marca} `,
       h("button", { type: "button", onclick: () => verRegistro(e.id) }, e.estado === "error" ? "ver por qué" : "registro"));
   });
-  const errores = b.ejecuciones.filter((e) => e.error).map((e) => h("li", { style: "color:var(--ko)" }, `${e.nombre}: ${e.error}`));
-  const avisos = b.ejecuciones.flatMap((e) => (e.avisos || []).map((a) => h("li", {}, `${e.nombre}: ${a}`)));
+  const errores = visibles.filter((e) => e.error).map((e) => h("li", { style: "color:var(--ko)" }, `${e.nombre}: ${e.error}`));
+  const avisos = visibles.flatMap((e) => (e.avisos || []).map((a) => h("li", {}, `${e.nombre}: ${a}`)));
   det.append(...[
     h("summary", {},
       h("span", { class: "gtitulo" }, `${TIPOS[b.tipo]}: ${b.valor}`),
@@ -431,7 +444,10 @@ function grupoBusqueda(b) {
     h("div", { class: "estado-herr" }, estados),
     panelRelacionados(b),
     panelEnlaces(b),
-    errores.length || avisos.length ? h("ul", { class: "avisos" }, errores, avisos) : null,
+    errores.length ? h("ul", { class: "avisos" }, errores) : null,
+    avisos.length ? plegable(`registro-${b.id}`, "registro-busqueda", false,
+      h("summary", {}, `Registro de la búsqueda (${avisos.length} avisos): qué se buscó y qué se descartó`),
+      h("ul", { class: "avisos" }, avisos)) : null,
     fichas.length
       ? h("div", { class: "fichas" }, fichas.map(ficha))
       : h("div", { class: "muted", style: "font-size:13px;margin-top:8px" },
@@ -439,6 +455,17 @@ function grupoBusqueda(b) {
             ? "Las herramientas siguen trabajando…" : "Ninguna ficha con estos filtros."),
   ].filter(Boolean));
   return det;
+}
+
+// <details> que recuerda si lo dejaste abierto o cerrado. abiertoPorDefecto: cómo aparece la primera vez.
+function plegable(clave, clase, abiertoPorDefecto, ...hijos) {
+  const marcado = estado.plegados.has(clave);   // marcado = el usuario lo cambió respecto al estado por defecto
+  const d = h("details", { class: clase, open: abiertoPorDefecto !== marcado }, ...hijos);
+  d.addEventListener("toggle", () => {
+    if (d.open === abiertoPorDefecto) estado.plegados.delete(clave); else estado.plegados.add(clave);
+    localStorage.setItem("sabueso.plegados", JSON.stringify([...estado.plegados]));
+  });
+  return d;
 }
 
 function contextoNombre(b) {
@@ -472,8 +499,8 @@ function panelRelacionados(b) {
         h("button", { class: "seguir", type: "button", disabled: e.ya_buscado,
           onclick: () => seguirPista({ id: e.origen_id }, { tipo: t, valor: e.valor }) }, e.ya_buscado ? "YA BUSCADO" : "SEGUIR"))))));
   if (!filas.length) return null;
-  return h("div", { class: "relacionados" },
-    h("div", { class: "etiqueta" }, "Identidades relacionadas"),
+  return plegable(`relacionados-${b.id}`, "relacionados", true,
+    h("summary", { class: "etiqueta" }, `Identidades relacionadas (${filas.length} tipos)`),
     h("div", { class: "muted", style: "font-size:12px;margin-bottom:6px" },
       "Todo lo que las herramientas han relacionado con este dato (sin contar fichas descartadas). Pasa el ratón para ver de dónde sale cada uno."),
     filas);
