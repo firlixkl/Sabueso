@@ -117,6 +117,7 @@ def _conectadas():
     return {
         "h8mail": any(k.startswith("H8_") and v for k, v in datos.items()),
         "ghunt": bool(runner.ghunt_estado().get("conectado")),
+        "empresa_opencorporates": bool(datos.get("OPENCORPORATES_API_TOKEN")),
     }
 
 
@@ -315,7 +316,9 @@ def buscar(caso_id: int, d: BusquedaNueva):
 
 def _crear_busqueda(caso_id, tipo, valor, extra, herramientas, origen_hallazgo_id):
     posibles = [k for k, h in runner.HERRAMIENTAS.items() if tipo in h["tipos"]]
-    por_defecto = [k for k in posibles if not runner.HERRAMIENTAS[k].get("desmarcada")]
+    # Por defecto (p. ej. al seguir una pista): ni las desmarcadas ni las que necesitan una conexión que falta.
+    con = _conectadas() if any(runner.HERRAMIENTAS[k].get("requiere") for k in posibles) else {}
+    por_defecto = [k for k in posibles if not runner.HERRAMIENTAS[k].get("desmarcada") and con.get(k, True)]
     elegidas = [k for k in (herramientas if herramientas is not None else por_defecto) if k in posibles]
     if not elegidas:
         raise HTTPException(422, "Elige al menos una herramienta.")

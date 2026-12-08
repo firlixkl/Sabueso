@@ -83,6 +83,23 @@ CONEXIONES = [
     },
 ]
 
+CONEXIONES.append({
+    "id": "opencorporates",
+    "nombre": "OpenCorporates · registros mercantiles",
+    "herramienta": "empresa_opencorporates",
+    "resumen": "Opcional. La búsqueda de empresas funciona sin ella (BORME y directorios). Con un token, añade "
+               "los datos y cargos que OpenCorporates tiene de cada empresa.",
+    "campos": [
+        {"clave": "OPENCORPORATES_API_TOKEN", "nombre": "Token de la API de OpenCorporates", "secreto": True,
+         "gratis": True,
+         "pasos": ["Entra en opencorporates.com/api_accounts/new y pide una cuenta de API.",
+                   "Para periodistas, ONG e investigación sin ánimo de lucro hay acceso gratuito («public benefit»); "
+                   "para uso comercial es de pago.",
+                   "Cuando te la aprueben, copia tu «API token» desde tu cuenta y pégalo aquí."],
+         "enlace": "https://opencorporates.com/api_accounts/new"},
+    ],
+})
+
 PREFERENCIAS = [
     {"clave": "MAIGRET_TOP_SITES", "nombre": "Sitios que revisa Maigret", "tipo": "numero", "defecto": "500",
      "min": 50, "max": 3000, "ayuda": "Los más populares primero. Más sitios = más resultados, pero más lento."},

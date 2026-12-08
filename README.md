@@ -1,6 +1,7 @@
 # Sabueso
 
-Herramienta OSINT local para investigar **personas** a partir de su nombre y apellidos, un alias, un correo, un teléfono o una imagen.
+Herramienta OSINT local para investigar **personas** (nombre y apellidos, alias, correo, teléfono o imagen) y
+**empresas** (denominación o CIF, y su dominio).
 Todo funciona en este equipo: una web en `http://127.0.0.1:8000` y una herramienta por contenedor de Docker,
 que solo se enciende mientras busca.
 
@@ -48,7 +49,7 @@ permiso. Si la carpeta está en una carpeta compartida de la máquina virtual (`
 
 No hace falta `sudo` para ejecutar `sabueso.sh`: ya lo pide él cuando lo necesita.
 
-La primera instalación tarda varios minutos: descarga y construye 15 imágenes, más el buscador local SearXNG. Si alguna herramienta no se puede
+La primera instalación tarda varios minutos: descarga y construye 17 imágenes, más el buscador local SearXNG. Si alguna herramienta no se puede
 construir, la web arranca igual y al final se indica cuál falló, para reintentarla con `./sabueso.sh construir <nombre>`.
 
 **Otros sistemas** (Fedora, Arch…): instala tú Docker y Docker Compose 2.24 o superior siguiendo
@@ -87,7 +88,8 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
 ## Cómo se usa
 
 1. **Archivo de casos** → crea un caso (p. ej. «Paco Pérez»). Cada caso es una carpeta.
-2. **Nueva consulta** → pestaña *Nombre*, *Alias*, *Correo*, *Teléfono* o *Imagen*, escribe el dato, marca las herramientas y pulsa **BUSCAR**.
+2. **Nueva consulta** → en **Personas**, pestaña *Nombre*, *Alias*, *Correo*, *Teléfono* o *Imagen*; en **Empresas**,
+   pestaña *Empresa* o *Dominio*. Escribe el dato, marca las herramientas y pulsa **BUSCAR**. Un caso guarda las dos.
 
    | Dato | Herramientas |
    |---|---|
@@ -96,6 +98,8 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
    | Correo | Holehe (servicios donde está registrado), Filtraciones (brechas, fechas y datos expuestos), Perfiles enlazados (Gravatar, GitHub y alias sugerido), Búsqueda web, h8mail, GHunt |
    | Teléfono | PhoneInfoga (numeración), Búsqueda web (páginas que mencionan el número), Ignorant |
    | Imagen | Metadatos (EXIF), Búsqueda inversa (opcional: Yandex, Bing y TinEye) |
+   | Empresa | Registro mercantil (BORME), Directorios y CIF, OpenCorporates (opcional, con token) |
+   | Dominio | Whois / RDAP, DNS y alojamiento, Subdominios (certificados públicos) |
    **Búsqueda por nombre.** Nombre y primer apellido son obligatorios; el segundo apellido, la ciudad, la empresa,
    la profesión y el país son opcionales y sirven para separar a las personas que se llaman igual (si aparecen en la
    misma página que el nombre, la ficha sube de confianza). Se reconocen las variantes habituales: con o sin tildes,
@@ -116,6 +120,28 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
    - Siempre hay **búsquedas preparadas** para hacerla a mano en Google Lens, Bing, Yandex, TinEye y FotoForensics
      (con URL, la imagen ya va cargada; con archivo, usa «Descargar el original» y arrástrala).
    - No se usa reconocimiento facial (PimEyes, FaceCheck…): trata datos biométricos.
+   **Búsqueda de empresas.** Escribe la denominación (mejor con su forma jurídica: SL, SA…) o el CIF.
+   - **Registro mercantil (BORME)** busca con el buscador local los BORME (PDF de boe.es) donde sale la empresa,
+     los descarga y lee su asiento: constitución, domicilio, objeto social, capital, hoja registral, web declarada,
+     disolución o concurso y, sobre todo, **nombramientos y ceses** (administradores, apoderados, consejeros, socio
+     único). Una ficha resumen junta los cargos vigentes y los anteriores; cada BORME es además su propia ficha con
+     el texto del asiento. Los cargos salen como pistas: las personas, para buscarlas por nombre (el BORME pone
+     primero los apellidos: revisa el orden antes de buscar) y las sociedades administradoras, como empresas.
+     Solo lee los BORME que encuentra el buscador (los 15 más recientes): puede faltar algún acto.
+   - **Directorios y CIF** busca las fichas de la empresa en infocif, empresia, librebor, datoscif…; saca el CIF
+     (comprueba su dígito de control y si está en VIES, el censo de IVA europeo) y la posible web oficial, que
+     queda como pista de dominio. Con un CIF, averigua la denominación.
+   - **OpenCorporates** necesita un token (Conexiones); sin él viene desmarcada.
+   - Búsquedas preparadas: BORME en Google, buscador del BOE, LibreBORME, Infocif, Empresia, eInforma,
+     OpenCorporates, nota simple de Registradores, noticias y sentencias, LinkedIn.
+   **Búsqueda por dominio.** Escribe el dominio o pega la URL de la web. No se escanea ni se ataca la web.
+   - **Whois / RDAP**: registrador, fechas de alta y caducidad, servidores DNS y, si no está oculto, el titular
+     y sus correos (pistas de nombre, empresa y correo). El registro de los **.es** (Red.es) no ofrece whois
+     público: sale como «no se pudo consultar» y queda el enlace a dominios.es.
+   - **DNS y alojamiento**: IP y dueño de cada red (RDAP), proveedor de correo (MX), servicios verificados en los TXT
+     (Google, Microsoft 365, Meta, Mailchimp…), SPF, DMARC y responsable de la zona. Captura la portada de la web.
+   - **Subdominios**: los que aparecen en los certificados públicos (crt.sh y Cert Spotter), cuáles siguen
+     activos y cuáles llaman la atención (vpn, webmail, intranet, pruebas…).
 3. Cada resultado es una **ficha** con: herramienta, lo encontrado, URL de origen, quién lo publicó y nivel de confianza
    (sube cuando varias herramientas coinciden en el mismo sitio).
 4. Sella cada ficha como **VÁLIDO** o **DESCARTAR** (vuelve a pulsar para quitar el sello).
@@ -138,7 +164,7 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
 ## Cómo está hecho
 
 ```
-docker-compose.yml        web + buscador SearXNG + 14 herramientas (incluidas «captura» e «imagen») (perfil "herramientas": no arrancan solas)
+docker-compose.yml        web + buscador SearXNG + 16 herramientas (incluidas «captura», «imagen», «empresa» y «dominio») (perfil "herramientas": no arrancan solas)
 searxng/settings.yml      configuración del buscador local (sin puertos abiertos, red interna sabueso_buscador)
 sabueso.sh                órdenes de instalación y mantenimiento (código en scripts/)
 config/                   credenciales.env.example → credenciales.env
@@ -157,6 +183,12 @@ data/imagenes/            imágenes de las búsquedas por imagen (se sobrescribe
 programa) y en `datos.relaciones` las aristas (`{"origen", "destino", "tipo"}`: `hecha_con`, `tomada_en`, `autor_de`,
 `aparece_en`, `publica`, `editada_con`, `descargada_de`). Dos fotos con el mismo número de serie de cámara apuntan al
 mismo nodo `dispositivo:…`.
+Las empresas y dominios añaden los nodos `empresa` (por su denominación normalizada: `empresa:ACME SERVICIOS SL`),
+`dominio`, `subdominio`, `ip`, `organizacion` (registrador, alojamiento) y `servicio` (Google Workspace…), y las
+aristas `administrador_de`, `apoderado_de`, `consejero_de`, `socio_unico_de`, `liquidador_de`, `cargo_en` (con cargo,
+fecha y si fue nombramiento o cese), `antes_llamada`, `web_de`, `titular_de`, `contacto_de`, `registrado_con`,
+`usa_dns`, `resuelve_a`, `pertenece_a`, `subdominio_de`, `correo_en` y `usa`. Las personas del BORME van como
+`persona:Nombre Apellidos` (con el nombre delante, como en el resto de Sabueso).
 
 - La web solo escucha en `127.0.0.1`. Para lanzar las herramientas usa el socket de Docker del equipo
   (`/var/run/docker.sock`), lo que equivale a permisos de administrador sobre Docker: no la expongas a la red.
@@ -186,9 +218,14 @@ mismo nodo `dispositivo:…`.
 - **Búsqueda inversa** depende de las webs de Yandex, Bing y TinEye (con la librería PicImageSearch): si cambian o
   piden captcha, ese buscador aparece como «no se pudo consultar» y quedan las búsquedas preparadas.
 
+- **BORME**: depende de que el buscador encuentre los PDF del BORME. Los asientos se leen del texto del PDF; si el
+  BOE cambiara el formato, la ficha resumen saldría vacía y quedan las búsquedas preparadas.
+- **Whois** de los **.es**: Red.es no lo ofrece de forma pública.
+- **Subdominios**: crt.sh se satura a menudo; si no responde, se usa Cert Spotter (con límite de consultas por hora).
+
 ## Próximamente
 
-Un apartado de Empresas (dominio, IP, CIF/BORME, theHarvester) y el grafo de relaciones del caso.
+Correos y empleados de la empresa (theHarvester) y el grafo de relaciones del caso.
 
 ## Licencias de terceros
 

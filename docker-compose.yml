@@ -109,6 +109,17 @@ services:
     build: { context: ./tools, dockerfile: imagen/Dockerfile }
     image: sabueso/imagen:latest
 
+  # Búsqueda de empresas: BORME, directorios (CIF, web oficial) y OpenCorporates. Usa el buscador local.
+  empresa:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: empresa/Dockerfile }
+    image: sabueso/empresa:latest
+  # Búsqueda por dominio: whois/RDAP, DNS y alojamiento, subdominios en certificados públicos
+  dominio:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: dominio/Dockerfile }
+    image: sabueso/dominio:latest
+
   # Capturas de las páginas de cada ficha (Chromium sin interfaz): evidencia con fecha y SHA-256.
   captura:
     <<: *herramienta
