@@ -72,7 +72,7 @@ La web y las herramientas son exactamente las mismas que en Linux; solo cambia e
 3. Si se ha instalado WSL 2 o Docker Desktop, **reinicia el equipo**, abre Docker Desktop, acepta sus condiciones
    (no hace falta crear cuenta) y vuelve a hacer doble clic en `sabueso.bat`.
 4. Al terminar se abre **http://127.0.0.1:8000** en el navegador. A partir de ahí, el doble clic en `sabueso.bat`
-   solo abre Docker Desktop si estaba cerrado, arranca la web y la abre.
+   solo abre Docker Desktop si estaba cerrado, arranca la web y el buscador local (SearXNG) y abre la web.
 
 Las mismas órdenes que en Linux, desde una terminal (PowerShell o CMD) en la carpeta de Sabueso:
 

@@ -14,7 +14,9 @@ $OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $COMPOSE_MIN  = [version]'2.24.4'   # «!override» en docker-compose.windows.yml necesita Compose 2.24.4
 $DISCO_MIN_GB = 4                   # espacio libre recomendado para construir las imágenes
 $WIN_BUILD_MIN = 19044              # Docker Desktop pide Windows 10 21H2 o superior
-$HERRAMIENTAS = @('maigret','sherlock','whatsmyname','holehe','ghunt','h8mail','filtraciones','perfiles','buscaweb','phoneinfoga','ignorant')
+$HERRAMIENTAS = @('maigret','sherlock','whatsmyname','holehe','ghunt','h8mail','filtraciones','perfiles','buscaweb','phoneinfoga','ignorant','nombre')
+# Lo que queda encendido: la web y el buscador local (SearXNG) de la búsqueda por nombre.
+# (Se escribe tal cual en cada «Dc up/stop web searxng».)
 $DD_DIR = Join-Path $env:ProgramFiles 'Docker\Docker'
 $DD_EXE = Join-Path $DD_DIR 'Docker Desktop.exe'
 $DD_CLI = Join-Path $DD_DIR 'DockerCli.exe'
@@ -120,6 +122,13 @@ $script:Fallidas = @()
 function Construir([string[]]$imagenes, [switch]$Pull) {  # sigue aunque falle una herramienta
   $script:Fallidas = @()
   foreach ($img in $imagenes) {
+    if ($img -eq 'searxng') {  # el buscador local no se construye: se descarga ya hecho
+      Paso 'Descargando el buscador local (SearXNG)'
+      Dc pull searxng
+      if ($LASTEXITCODE -eq 0) { Bien 'searxng listo.' }
+      else { Aviso 'No se pudo descargar SearXNG: la búsqueda por nombre no funcionará.'; $script:Fallidas += 'searxng' }
+      continue
+    }
     Paso "Construyendo $img"
     if ($Pull) { Dc --profile herramientas build --pull $img } else { Dc --profile herramientas build $img }
     if ($LASTEXITCODE -eq 0) { Bien "$img lista." }
@@ -303,7 +312,7 @@ function Describir($a) {
     'motor_linux'        { 'Pasar Docker Desktop a contenedores de Linux' }
     'arreglar_saltos'    { 'Devolver los archivos de Sabueso a saltos de línea de Linux' }
     'cambiar_puerto'     { "Cambiar el puerto de la web a $PUERTO_NUEVO en config\credenciales.env" }
-    'construir_imagenes' { $t = 'Construir las 12 imágenes de Sabueso'; if ($IMAGENES -gt 0) { $t += ' (las existentes se actualizan)' }; $t }
+    'construir_imagenes' { $t = 'Construir las 13 imágenes de Sabueso y descargar el buscador SearXNG'; if ($IMAGENES -gt 0) { $t += ' (las existentes se actualizan)' }; $t }
     'arrancar_web'       { $p = if ($PUERTO_NUEVO) { $PUERTO_NUEVO } else { $PUERTO }; "Arrancar la web en http://127.0.0.1:$p y abrirla en el navegador" }
   }
 }
@@ -414,7 +423,7 @@ function Hacer-motor_linux {
 
 function Hacer-arreglar_saltos {
   $n = 0
-  $archivos = Get-ChildItem -Recurse -File -Path 'docker-compose*.yml', 'web', 'tools', 'config', 'scripts', 'sabueso.sh' -ErrorAction SilentlyContinue |
+  $archivos = Get-ChildItem -Recurse -File -Path 'docker-compose*.yml', 'web', 'tools', 'config', 'scripts', 'searxng', 'sabueso.sh' -ErrorAction SilentlyContinue |
     Where-Object { $_.Extension -notin '.ttf', '.png', '.jpg', '.ico', '.woff', '.woff2', '.ps1', '.bat', '.cmd' }
   foreach ($f in $archivos) {
     $t = [IO.File]::ReadAllText($f.FullName)
@@ -438,15 +447,15 @@ function Hacer-construir_imagenes {
     Copy-Item 'config\credenciales.env.example' 'config\credenciales.env'; $script:HECHO += 'Creado config\credenciales.env'
   }
   Preparar-Datos; Entorno-Compose
-  Construir (@('web') + $HERRAMIENTAS)
+  Construir (@('web', 'searxng') + $HERRAMIENTAS)
   $script:HECHO += 'Imágenes de Sabueso construidas'
 }
 
 function Hacer-arrancar_web {
   Entorno-Compose
-  Dc up -d web
+  Dc up -d web searxng
   if ($LASTEXITCODE -ne 0) { Fallo 'No se pudo arrancar la web. Revisa el mensaje de arriba.' }
-  $script:HECHO += 'Web en marcha'
+  $script:HECHO += 'Web y buscador local en marcha'
 }
 
 # ---------- Orden «instalar» ----------
@@ -510,7 +519,7 @@ function Instalar([string[]]$opciones) {
 
 function Arrancar {
   Requiere-Docker; Preparar-Datos; Entorno-Compose
-  Dc up -d web
+  Dc up -d web searxng
   if ($LASTEXITCODE -eq 0) { Bien "Sabueso en marcha: http://127.0.0.1:$(Puerto)"; Abrir-Web } else { Fallo 'No se pudo arrancar la web.' }
 }
 
@@ -527,7 +536,7 @@ switch ($orden) {
   }
   'construir' {  # reconstruye las imágenes (también actualiza las herramientas)
     Requiere-Docker; Preparar-Datos; Entorno-Compose
-    $lista = if ($resto.Count) { $resto } else { @('web') + $HERRAMIENTAS }
+    $lista = if ($resto.Count) { $resto } else { @('web', 'searxng') + $HERRAMIENTAS }
     Construir $lista -Pull
     if ($script:Fallidas.Count) { Fallo "No se construyeron: $($script:Fallidas -join ', ')" }
   }
@@ -541,8 +550,8 @@ switch ($orden) {
     if ($lista) { Arrancar; Info 'Puedes cerrar esta ventana: la web sigue funcionando.'; Pausa-SiDobleClic }
     else { Instalar @() }
   }
-  'parar'     { Requiere-Docker; Entorno-Compose; Dc stop web }
-  'reiniciar' { Requiere-Docker; Preparar-Datos; Entorno-Compose; Dc up -d --force-recreate web }
+  'parar'     { Requiere-Docker; Entorno-Compose; Dc stop web searxng }
+  'reiniciar' { Requiere-Docker; Preparar-Datos; Entorno-Compose; Dc up -d --force-recreate web searxng }
   'registro'  { Requiere-Docker; Entorno-Compose; Dc logs -f --tail 100 web }
   'ghunt-login' {
     Requiere-Docker; Entorno-Compose
@@ -591,8 +600,8 @@ Sabueso · órdenes disponibles (Windows)
   .\sabueso.bat instalar      Primera vez: revisa el equipo, instala lo que falte y arranca la web
                               (--auto: sin preguntas · --paso-a-paso: pregunta cada cambio)
   .\sabueso.bat comprobar     Revisa Docker Desktop, Compose, puerto, disco e Internet sin cambiar nada
-  .\sabueso.bat arrancar      Arranca la web y la abre en el navegador
-  .\sabueso.bat parar         Para la web
+  .\sabueso.bat arrancar      Arranca la web y el buscador local, y abre la web en el navegador
+  .\sabueso.bat parar         Para la web y el buscador
   .\sabueso.bat reiniciar     Reinicia la web (tras cambiar config\credenciales.env)
   .\sabueso.bat construir     Reconstruye y actualiza las imágenes (o una: construir maigret)
   .\sabueso.bat ghunt-login   Inicia sesión de Google para GHunt (también desde la web: Conexiones)

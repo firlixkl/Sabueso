@@ -103,7 +103,7 @@ def _buscador_listo():
     try:
         ct = cliente().containers.get(CONTENEDOR_BUSCADOR)
     except NotFound:
-        raise RuntimeError("El buscador local (SearXNG) no está instalado. Ejecuta ./sabueso.sh arrancar "
+        raise RuntimeError("El buscador local (SearXNG) no está instalado. Ejecuta ./sabueso.sh arrancar (sabueso.bat arrancar en Windows) "
                            "para crearlo y vuelve a buscar.")
     if ct.status != "running":
         ct.start()
@@ -207,7 +207,7 @@ def _ejecutar(ejecucion_id: int):
         r = json.loads(linea[len(MARCA):])
         _guardar(e, r, registro)
     except ImageNotFound:
-        _fallo(ejecucion_id, f"La imagen {h['imagen']} no está construida. Ejecuta ./sabueso.sh construir")
+        _fallo(ejecucion_id, f"La imagen {h['imagen']} no está construida. Ejecuta ./sabueso.sh construir (sabueso.bat construir en Windows)")
     except Exception as ex:  # noqa: BLE001
         msg = str(ex)
         if "Read timed out" in msg or "timed out" in msg.lower():
