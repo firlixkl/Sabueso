@@ -69,7 +69,8 @@ if not datos.get("nombre"):  # sin campos: se interpreta «Nombre Apellido1 [Ape
 CONTEXTO = {k: (datos.get(k) or "").strip() for k in ("ciudad", "empresa", "profesion")}
 CONTEXTO = {k: v for k, v in CONTEXTO.items() if v}
 F = formas(datos)
-VARIANTES = variantes(datos, bool(datos.get("diminutivos")))
+ESTRICTA = bool(datos.get("estricta"))
+VARIANTES = variantes(datos, bool(datos.get("diminutivos")), ESTRICTA)
 completo, corto, invertido = f'"{F["completo"]}"', f'"{F["corto"]}"', f'"{F["invertido"]}"'
 tiene_a2 = bool(datos.get("apellido2"))
 
@@ -264,7 +265,7 @@ for url, r in resultados.items():
         continue
     titulo, extracto = r.get("title") or "", r.get("content") or ""
     texto = f"{titulo} {extracto}"
-    v = buscar_en(texto, VARIANTES)
+    v = buscar_en(texto, VARIANTES, ESTRICTA)
     if not v:
         descartados += 1
         continue
@@ -307,7 +308,8 @@ for url, r in resultados.items():
 resumen = (f"{len(qs)} búsquedas: {', '.join(qs)}. {len(resultados)} resultados, "
            f"{len(items)} contienen el nombre")
 if descartados:
-    resumen += f" ({descartados} descartados por no contenerlo)"
+    resumen += (f" ({descartados} descartados por no contener ese nombre exacto: búsqueda estricta)" if ESTRICTA
+                else f" ({descartados} descartados por no contenerlo)")
 avisos.insert(0, resumen + ".")
 if fuera:
     avisos.append(f"{fuera} resultados se dejan a las otras fuentes elegidas, para no repetir fichas.")

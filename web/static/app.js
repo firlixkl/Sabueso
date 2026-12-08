@@ -290,6 +290,8 @@ function camposNombre() {
     h("label", {}, h("span", { class: "muted" }, c[1]), campo([c[0], c[1], c[2], false], false))));
   const dim = h("input", { type: "checkbox", id: "n-diminutivos", checked: !!r.diminutivos });
   entradas.diminutivos = dim;
+  const estricta = h("input", { type: "checkbox", id: "n-estricta", checked: !!r.estricta });
+  entradas.estricta = estricta;
   return {
     entradas,
     nodo: h("div", {},
@@ -299,7 +301,9 @@ function camposNombre() {
         h("p", { class: "muted" }, "Sirven para separar a las personas que se llaman igual: si aparecen en la misma página que el nombre, la ficha sube de confianza."),
         contexto),
       h("label", { class: "nombre-dim" }, dim,
-        " Buscar también diminutivos (Paco por Francisco, Pepe por José…). Traen más resultados de otras personas.")),
+        " Buscar también diminutivos (Paco por Francisco, Pepe por José…). Traen más resultados de otras personas."),
+      h("label", { class: "nombre-dim" }, estricta,
+        " Búsqueda estricta: solo ese nombre exacto. Descarta «Julián Felipe Corredor» o, si pones los dos apellidos, «Felipe Corredor Tolosa»; acepta «Felipe Corredor» a secas.")),
   };
 }
 
@@ -439,7 +443,7 @@ function grupoBusqueda(b) {
 
 function contextoNombre(b) {
   const x = b.extra || {};
-  return b.tipo === "nombre" ? [x.ciudad, x.empresa, x.profesion].filter(Boolean).join(" · ") : "";
+  return b.tipo === "nombre" ? [x.ciudad, x.empresa, x.profesion, x.estricta ? "estricta" : ""].filter(Boolean).join(" · ") : "";
 }
 
 function panelEnlaces(b) {

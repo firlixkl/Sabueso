@@ -94,6 +94,7 @@ def datos_nombre(d):
         limpio[k] = v
     limpio.setdefault("pais", "España")
     limpio["diminutivos"] = bool(d.get("diminutivos"))
+    limpio["estricta"] = bool(d.get("estricta"))
     valor = " ".join(limpio[k] for k in ("nombre", "apellido1", "apellido2") if limpio.get(k))
     return None, limpio, valor
 
