@@ -109,6 +109,12 @@ services:
     build: { context: ./tools, dockerfile: imagen/Dockerfile }
     image: sabueso/imagen:latest
 
+  # Capturas de las páginas de cada ficha (Chromium sin interfaz): evidencia con fecha y SHA-256.
+  captura:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: captura/Dockerfile }
+    image: sabueso/captura:latest
+
 networks:
   buscador:
     name: sabueso_buscador

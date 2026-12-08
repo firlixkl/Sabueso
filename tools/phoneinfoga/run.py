@@ -6,7 +6,7 @@ import phonenumbers
 from phonenumbers import carrier, geocoder, number_type, PhoneNumberType, timezone
 
 sys.path.insert(0, "/app")
-from sabueso_out import argumentos, ejecutar, emitir, item  # noqa: E402
+from sabueso_out import argumentos, consultada, ejecutar, emitir, item, no_consultada  # noqa: E402
 
 H = "PhoneInfoga"
 tipo, valor = argumentos(["telefono"])
@@ -25,6 +25,7 @@ TIPOS = {PhoneNumberType.MOBILE: "móvil", PhoneNumberType.FIXED_LINE: "fijo",
          PhoneNumberType.TOLL_FREE: "gratuito", PhoneNumberType.PREMIUM_RATE: "tarificación especial",
          PhoneNumberType.SHARED_COST: "coste compartido", PhoneNumberType.PERSONAL_NUMBER: "personal"}
 
+consultada()  # el plan de numeración es local: siempre responde
 # --- Escáner local ---
 local = dict(re.findall(r"^(Raw local|Local|E164|International|Country|Carrier):\s*(.+)$", out, re.M))
 partes = [
@@ -55,6 +56,7 @@ m = re.search(r"returned errors:\n(.+?)(?:\n\d+ scanner|\Z)", out, re.S)
 if m:
     # El escáner de OVH solo admite números de Francia, Bélgica, Suiza y similares: su error es ruido.
     errores = [x.strip() for x in m.group(1).splitlines() if x.strip() and "NumberCountryEnum" not in x]
-    if errores:
-        avisos.append("Escáneres con error: " + " | ".join(errores))
+    for x in errores:
+        escaner, _, motivo = x.partition(":")
+        no_consultada(f"Escáner {escaner.strip()}", motivo.strip() or "error")
 emitir(H, items, avisos)

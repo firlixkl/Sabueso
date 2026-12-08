@@ -12,7 +12,7 @@ import phonenumbers
 from ddgs import DDGS
 
 sys.path.insert(0, "/app")
-from sabueso_out import EMAIL_RE, argumentos, emitir, item, log  # noqa: E402
+from sabueso_out import EMAIL_RE, argumentos, consultada, emitir, item, log, no_consultada  # noqa: E402
 
 H = "Búsqueda web"
 tipo, valor = argumentos(["telefono", "correo", "alias"])
@@ -61,15 +61,17 @@ for q in consultas:
                 url = r.get("href")
                 if url and "/aclick?" not in url and url not in resultados:  # fuera anuncios
                     resultados[url] = {**r, "consulta": q}
+            consultada()
             break
         except Exception as e:  # noqa: BLE001 (ddgs lanza varias excepciones según el motor)
             log(f"{q}: {e}")
             if "no results" in str(e).lower():
+                consultada()
                 break  # cero resultados no es un error
             if intento == 0:
                 time.sleep(4)
             else:
-                avisos.append(f"La consulta {q} falló: {str(e)[:120]}")
+                no_consultada(f"Búsqueda {q}", str(e)[:120] or "sin respuesta")
     time.sleep(1.5)
 
 items = []

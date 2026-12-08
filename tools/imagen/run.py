@@ -22,7 +22,7 @@ import sys
 from datetime import datetime
 from urllib.parse import urlparse
 
-from sabueso_out import ejecutar, emitir, entidad, item, log, relacion
+from sabueso_out import consultada, ejecutar, emitir, entidad, item, log, no_consultada, relacion
 
 HERRAMIENTA = {"metadatos": "Metadatos (EXIF)", "inversa": "Búsqueda inversa"}
 FUENTE = os.environ.get("SABUESO_FUENTE", "metadatos")
@@ -166,6 +166,7 @@ def metadatos(ruta, extra):
         d = json.loads(out)[0]
     except (ValueError, IndexError):
         return emitir(HERRAMIENTA["metadatos"], error=f"exiftool no pudo leer la imagen (código {codigo}): {err[-300:]}")
+    consultada()
     _, out_n, _ = ejecutar(["exiftool", "-j", "-n", "-G1", "-a", "-GPSLatitude", "-GPSLongitude", "-GPSAltitude",
                              "-GPSImgDirection", "-GPSHPositioningError", ruta], timeout=60)
     try:
@@ -476,8 +477,10 @@ def inversa(ruta, extra):
     avisos, items, paginas = [], [], {}
     for motor, r in resultados.items():
         if not r["ok"]:
+            no_consultada(motor, r["motivo"])
             avisos.append(f"{motor}: no se pudo consultar ({r['motivo']}). No significa que no haya coincidencias.")
             continue
+        consultada()
         avisos.append(f"{motor}: consultado, {r['total']} página(s) con la imagen" +
                       (f" (se muestran {MAX_POR_MOTOR})" if r["total"] > MAX_POR_MOTOR else "") +
                       (f". Resultados completos: {r['url']}" if r.get("url") else "."))

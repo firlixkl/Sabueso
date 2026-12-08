@@ -211,7 +211,7 @@ async function abrirCaso(id) {
 
 function programarSondeo() {
   clearTimeout(estado.sondeo);
-  if (!estado.caso || !estado.caso.resumen.en_curso) return;
+  if (!estado.caso || !(estado.caso.resumen.en_curso || estado.caso.resumen.capturando)) return;
   estado.sondeo = setTimeout(async () => {
     if (!estado.caso) return;
     const id = estado.caso.id;
@@ -264,6 +264,9 @@ function pintarLateral() {
     filas.length ? h("div", { class: "registro" }, filas) : h("div", { class: "muted", style: "font-size:13px" }, "Aún no hay búsquedas."),
     h("div", { class: "acciones-caso" },
       h("button", { class: "boton-doble", type: "button", onclick: exportarPDF, disabled: !r.total }, "EXPORTAR INFORME PDF"),
+      h("button", { class: "boton-texto", type: "button", onclick: capturarCaso, style: "color:var(--sepia)",
+        title: "Captura las páginas de las fichas que aún no tienen captura o cuya captura falló" },
+        r.capturando ? `Capturando páginas… (${r.capturando})` : "Capturar las páginas que faltan"),
       h("button", { class: "boton-texto", type: "button", onclick: borrarCaso }, "Borrar este caso por completo"),
       h("div", { class: "legal" }, "Uso legítimo: la responsabilidad es de quien inicia la búsqueda.")),
   );
@@ -517,15 +520,11 @@ function grupoBusqueda(b) {
   det.addEventListener("toggle", () => { if (det.open) estado.abiertos.add(b.id); else estado.abiertos.delete(b.id); });
   const visibles = b.ejecuciones.filter((e) => !estado.ocultas.has(e.nombre));
   const estados = visibles.map((e) => {
-    let marca, cls = "";
-    if (e.estado === "ok") { marca = "[hecho]"; cls = "ok"; }
-    else if (e.estado === "error") { marca = "[error]"; cls = "err"; }
-    else if (e.estado === "ejecutando") { marca = "[buscando…]"; cls = "en-curso"; }
-    else { marca = "[en cola]"; cls = "en-curso"; }
-    return h("span", { class: cls }, `${e.nombre} ${marca} `,
+    const [marca, cls] = marcaResultado(e);
+    return h("span", { class: cls, title: e.resultado_texto || "" }, `${e.nombre} ${marca} `,
       h("button", { type: "button", onclick: () => verRegistro(e.id) }, e.estado === "error" ? "ver por qué" : "registro"));
   });
-  const errores = visibles.filter((e) => e.error).map((e) => h("li", { style: "color:var(--ko)" }, `${e.nombre}: ${e.error}`));
+  const errores = visibles.filter((e) => e.error).map((e) => h("li", { style: "color:var(--ko)" }, `${e.nombre} · no se pudo consultar: ${e.error}`));
   const avisos = visibles.flatMap((e) => (e.avisos || []).map((a) => h("li", {}, `${e.nombre}: ${a}`)));
   det.append(...[
     h("summary", {},
@@ -538,6 +537,7 @@ function grupoBusqueda(b) {
     panelRelacionados(b),
     panelEnlaces(b),
     errores.length ? h("ul", { class: "avisos" }, errores) : null,
+    panelCobertura(visibles),
     avisos.length ? plegable(`registro-${b.id}`, "registro-busqueda", false,
       h("summary", {}, `Registro de la búsqueda (${avisos.length} avisos): qué se buscó y qué se descartó`),
       h("ul", { class: "avisos" }, avisos)) : null,
@@ -548,6 +548,34 @@ function grupoBusqueda(b) {
             ? "Las herramientas siguen trabajando…" : "Ninguna ficha con estos filtros."),
   ].filter(Boolean));
   return det;
+}
+
+// «No encontrado» (todas las fuentes respondieron y no hay nada) no es lo mismo que
+// «no se pudo consultar» (caída, límite de consultas, bloqueo…): se marcan distinto.
+function marcaResultado(e) {
+  if (e.estado === "ejecutando") return ["[buscando…]", "en-curso"];
+  if (e.estado === "pendiente") return ["[en cola]", "en-curso"];
+  const fallidas = ((e.cobertura || {}).fallidas || []).length;
+  switch (e.resultado || (e.estado === "error" ? "no_consultado" : "")) {
+    case "encontrado": return [`[${e.n_hallazgos} fichas${fallidas ? ` · ${fallidas} fuentes sin consultar` : ""}]`, fallidas ? "parcial" : "ok"];
+    case "no_encontrado": return ["[no encontrado]", "vacio"];
+    case "incompleto": return [`[no encontrado · ${fallidas} fuentes sin consultar]`, "parcial"];
+    case "no_consultado": return ["[no se pudo consultar]", "err"];
+    default: return ["[sin resultados · cobertura desconocida]", "parcial"];
+  }
+}
+
+function panelCobertura(ejecuciones) {
+  const con = ejecuciones.filter((e) => ((e.cobertura || {}).fallidas || []).length);
+  if (!con.length) return null;
+  const total = con.reduce((n, e) => n + e.cobertura.fallidas.length, 0);
+  return h("details", { class: "cobertura" },
+    h("summary", {}, `Fuentes que no se pudieron consultar (${total}): su silencio no significa «no encontrado»`),
+    con.map((e) => h("div", { class: "cob-herr" },
+      h("b", {}, `${e.nombre}`),
+      h("span", { class: "muted" }, ` · ${e.cobertura.consultadas || 0} respondieron, ${e.cobertura.fallidas.length} no`),
+      h("ul", {}, e.cobertura.fallidas.slice(0, 60).map((f) => h("li", {}, `${f.fuente}: ${f.motivo}`)),
+        e.cobertura.fallidas.length > 60 ? h("li", { class: "muted" }, `… y ${e.cobertura.fallidas.length - 60} más`) : null))));
 }
 
 // <details> que recuerda si lo dejaste abierto o cerrado. abiertoPorDefecto: cómo aparece la primera vez.
@@ -643,8 +671,61 @@ function ficha(x) {
       otras.length ? h("details", { class: "mas" }, h("summary", {}, `${otras.length} URL de origen más`),
         h("ul", {}, otras.map((f) => h("li", {}, enlaceSeguro(f) ? h("a", { href: f, target: "_blank", rel: "noopener noreferrer" }, f) : f)))) : null,
       consultaContrasena(x),
+      bloqueEvidencia(x),
       pistas.length ? h("div", { class: "pistas" }, h("div", { class: "etiqueta" }, "Pistas"), pistas) : null,
       h("div", { class: "botones" }, sello("valido", "VÁLIDO", "valido"), sello("descartado", "DESCARTAR", "descartar"))));
+}
+
+// Evidencia de la ficha: cuándo se obtuvo, su huella SHA-256 y la captura de la página.
+const corto = (hash) => (hash ? `${hash.slice(0, 16)}…` : "");
+function bloqueEvidencia(x) {
+  const v = x.evidencia || {};
+  const base = `/api/hallazgos/${x.id}/evidencia`;
+  const filas = [
+    h("div", {}, h("span", { class: "muted" }, "Obtenida: "), fecha(x.creado)),
+    x.huella ? h("div", { title: `SHA-256 del contenido de la ficha tal como se obtuvo:\n${x.huella}` },
+      h("span", { class: "muted" }, "Huella de la ficha: "), h("code", {}, corto(x.huella)),
+      x.integra === false ? h("b", { class: "ko" }, " · ¡NO COINCIDE: la ficha ha cambiado!") : h("span", { class: "ok" }, " · íntegra"))
+      : h("div", { class: "muted" }, "Ficha anterior a las huellas: sin SHA-256."),
+  ];
+  if (v.archivo) {
+    const esImagen = v.tipo !== "documento";
+    filas.push(h("div", { title: `SHA-256 del archivo:\n${v.sha256}` },
+      h("span", { class: "muted" }, esImagen ? "Captura: " : "Documento original: "),
+      h("a", { href: esImagen ? `${base}/archivo` : `${base}/archivo?descargar=1`, target: "_blank", rel: "noopener" },
+        esImagen ? "ver" : "descargar"),
+      esImagen ? [" · ", h("a", { href: `${base}/archivo?descargar=1` }, "descargar")] : null,
+      v.html ? [" · ", h("a", { href: `${base}/html` }, "HTML")] : null,
+      ` · ${fecha(v.fecha)} · `, h("code", {}, corto(v.sha256))));
+    if (v.url_final && v.url_final !== x.url) filas.push(h("div", { class: "muted" }, `Redirigió a: ${v.url_final}`));
+  }
+  if (v.estado === "pendiente" || v.estado === "capturando") filas.push(h("div", { class: "en-curso" }, "Capturando la página…"));
+  else if (v.estado === "error") filas.push(h("div", { class: "ko" }, `Captura fallida: ${v.error || "error"}`));
+  else if (v.estado === "sin_url") filas.push(h("div", { class: "muted" }, "Sin página que capturar: la huella cubre los datos de la herramienta."));
+  const puede = v.estado && v.estado !== "sin_url" && v.estado !== "pendiente" && v.estado !== "capturando";
+  return plegable(`evidencia-${x.id}`, "evidencia", false,
+    h("summary", {}, "Evidencia", v.archivo ? " · con captura" : v.estado === "error" ? " · captura fallida" : ""),
+    filas,
+    puede ? h("button", { class: "boton-texto", type: "button", onclick: () => recapturar(x) },
+      v.archivo ? "Capturar de nuevo" : "Capturar ahora") : null);
+}
+
+async function capturarCaso() {
+  try {
+    const r = await api("POST", `/api/casos/${estado.caso.id}/capturas`);
+    if (!r.en_cola) { alert("Todas las fichas con página ya tienen captura."); return; }
+    await abrirCaso(estado.caso.id);
+  } catch (e) { alert(e.message); }
+}
+
+async function recapturar(x) {
+  try {
+    await api("POST", `/api/hallazgos/${x.id}/captura`);
+    x.evidencia = { ...(x.evidencia || {}), estado: "pendiente" };
+    estado.caso.resumen.capturando = (estado.caso.resumen.capturando || 0) + 1;
+    pintarResultados();
+    programarSondeo();
+  } catch (e) { alert(e.message); }
 }
 
 function consultaContrasena(x) {

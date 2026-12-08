@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, "/app")
-from sabueso_out import argumentos, ejecutar, emitir, item  # noqa: E402
+from sabueso_out import argumentos, consultada, ejecutar, emitir, item  # noqa: E402
 
 H = "GHunt"
 CREDS = "/root/.malfrats/ghunt/creds.m"
@@ -91,6 +91,7 @@ except (OSError, ValueError):
     texto = (out + err).lower()
     if "isn't a google account" in texto or "doesn't exist" in texto or "no google account" in texto \
             or "not a google" in texto:
+        consultada()
         emitir(H, [], avisos=["Google no tiene una cuenta asociada a este correo."])
     else:
         emitir(H, error=f"GHunt no generó resultados (código {codigo}). {(out + err)[-300:]}")
@@ -105,6 +106,7 @@ def g(d, *ruta):
     return d
 
 
+consultada()
 cont = datos.get("PROFILE_CONTAINER") or next(iter(datos.values()), {})
 perfil = cont.get("profile") or {}
 gaia = perfil.get("personId")

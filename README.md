@@ -48,7 +48,7 @@ permiso. Si la carpeta está en una carpeta compartida de la máquina virtual (`
 
 No hace falta `sudo` para ejecutar `sabueso.sh`: ya lo pide él cuando lo necesita.
 
-La primera instalación tarda varios minutos: descarga y construye 14 imágenes, más el buscador local SearXNG. Si alguna herramienta no se puede
+La primera instalación tarda varios minutos: descarga y construye 15 imágenes, más el buscador local SearXNG. Si alguna herramienta no se puede
 construir, la web arranca igual y al final se indica cuál falló, para reintentarla con `./sabueso.sh construir <nombre>`.
 
 **Otros sistemas** (Fedora, Arch…): instala tú Docker y Docker Compose 2.24 o superior siguiendo
@@ -124,18 +124,26 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
    tú decides, y la nueva búsqueda queda enlazada a la ficha de origen.
 6. **EXPORTAR INFORME PDF**: portada, resumen, registro de búsquedas, fichas (qué, de dónde, cómo y quién lo publicó)
    y un anexo técnico con los comandos ejecutados.
-7. **Borrado**: la ✕ de cada búsqueda, «Borrar este caso por completo» o «Borrar todo el historial».
+7. **Fiabilidad y evidencias.** Cada herramienta indica su resultado: *encontrado*, *no encontrado* (todas sus
+   fuentes respondieron y ninguna tenía el dato), *no encontrado en lo consultado* (algunas fuentes no respondieron)
+   o *no se pudo consultar* (caída, límite de consultas, bloqueo, imagen sin construir). Las fuentes que no se
+   pudieron consultar se listan en cada búsqueda y en el anexo del informe. Cada ficha guarda la **fecha** en que se
+   obtuvo, una **huella SHA-256** de su contenido (si alguien la cambiara, deja de coincidir) y, si tiene página, una
+   **captura** (o el documento original, si es un PDF) con su fecha y su SHA-256, en `data/evidencias/<caso>/`.
+   Las capturas se hacen solas (se puede desactivar en Conexiones) con un navegador sin sesión iniciada.
+8. **Borrado**: la ✕ de cada búsqueda, «Borrar este caso por completo» o «Borrar todo el historial».
    El borrado es real: SQLite sobrescribe lo eliminado (`secure_delete`) y se reescribe el archivo (`VACUUM`).
    Los contenedores de cada búsqueda se eliminan al terminar, junto con sus registros.
 
 ## Cómo está hecho
 
 ```
-docker-compose.yml        web + buscador SearXNG + 13 herramientas (perfil "herramientas": no arrancan solas)
+docker-compose.yml        web + buscador SearXNG + 14 herramientas (incluidas «captura» e «imagen») (perfil "herramientas": no arrancan solas)
 searxng/settings.yml      configuración del buscador local (sin puertos abiertos, red interna sabueso_buscador)
 sabueso.sh                órdenes de instalación y mantenimiento (código en scripts/)
 config/                   credenciales.env.example → credenciales.env
 data/sabueso.db           todos los casos (SQLite). Borra esta carpeta y no queda nada.
+data/evidencias/          capturas y documentos de cada ficha, por caso
 web/                      FastAPI + interfaz sin dependencias + informe PDF (WeasyPrint)
   app/runner.py           lanza cada herramienta en un contenedor efímero
   app/analisis.py         validación, pistas y confianza
@@ -160,6 +168,8 @@ mismo nodo `dispositivo:…`.
 ### Añadir una herramienta
 
 1. Crea `tools/<nombre>/Dockerfile` y `run.py` (copia uno existente) que reciba `<tipo> <valor>` y llame a `emitir()`.
+   Usa `consultada()` por cada fuente que responda y `no_consultada(fuente, motivo)` por cada una que falle:
+   así Sabueso no confunde «no encontrado» con «no se pudo consultar».
 2. Añade el servicio en `docker-compose.yml` y la entrada en `HERRAMIENTAS` de `web/app/runner.py`.
 3. `./sabueso.sh construir <nombre>` y `./sabueso.sh reiniciar`.
 

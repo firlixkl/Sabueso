@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, "/app")
-from sabueso_out import EMAIL_RE, emitir, item, log  # noqa: E402
+from sabueso_out import EMAIL_RE, consultada, emitir, item, log, no_consultada  # noqa: E402
 from variantes import aparece, buscar_en, diminutivos_de, formas, normal, variantes  # noqa: E402
 
 FUENTES = {
@@ -240,7 +240,13 @@ for q in qs:
                     continue
                 if u and u not in resultados:
                     resultados[u] = {**x, "consulta": q}
-            caidos |= {e[0] for e in r.get("unresponsive_engines", []) if e}
+            sin_respuesta = {e[0] for e in r.get("unresponsive_engines", []) if e}
+            caidos |= sin_respuesta
+            if not r.get("results") and sin_respuesta:
+                # Vacío porque los buscadores fallaron (límites, captchas), no porque no haya nada.
+                no_consultada(f"Búsqueda {q}", "no respondieron " + ", ".join(sorted(sin_respuesta)))
+            else:
+                consultada()
             break
         except urllib.error.URLError as e:
             log(f"{q}: {e}")
@@ -251,13 +257,13 @@ for q in qs:
             if intento == 0:
                 time.sleep(3)
             else:
-                avisos.append(f"La consulta {q} falló: {str(e)[:120]}")
+                no_consultada(f"Búsqueda {q}", str(e)[:120] or "sin respuesta")
         except Exception as e:  # noqa: BLE001
             log(f"{q}: {e}")
             if intento == 0:
                 time.sleep(3)
             else:
-                avisos.append(f"La consulta {q} falló: {str(e)[:120]}")
+                no_consultada(f"Búsqueda {q}", str(e)[:120] or "sin respuesta")
     time.sleep(1.5)
 
 items, descartados, fuera = [], 0, 0
