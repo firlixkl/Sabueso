@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import docker
 from docker.errors import DockerException, ImageNotFound, NotFound
 
-from . import ajustes, db
+from . import ajustes, db, evidencias
 
 MARCA = "@@SABUESO@@"
 
@@ -153,8 +153,11 @@ def ghunt_desconectar():
 
 
 def recuperar_interrumpidas():
-    db.ejecutar("UPDATE ejecuciones SET estado='error', error='Interrumpida al reiniciar Sabueso', fin=? "
+    db.ejecutar("UPDATE ejecuciones SET estado='error', resultado='no_consultado', "
+                "error='Interrumpida al reiniciar Sabueso', fin=? "
                 "WHERE estado IN ('pendiente','ejecutando')", db.ahora())
+    db.ejecutar("UPDATE evidencias SET estado='error', error='Interrumpida al reiniciar Sabueso' "
+                "WHERE estado IN ('pendiente','capturando')")
     try:
         for ct in cliente().containers.list(all=True, filters={"label": "sabueso.ejecucion"}):
             ct.remove(force=True)
@@ -205,7 +208,7 @@ def _ejecutar(ejecucion_id: int):
             raise RuntimeError(f"La herramienta terminó sin resultados (código {res.get('StatusCode')}). "
                                + registro[-400:])
         r = json.loads(linea[len(MARCA):])
-        _guardar(e, r, registro)
+        _guardar(e, r, registro, evidencias.sha256(linea.encode("utf-8")))
     except ImageNotFound:
         _fallo(ejecucion_id, f"La imagen {h['imagen']} no está construida. Ejecuta ./sabueso.sh construir")
     except Exception as ex:  # noqa: BLE001
@@ -222,25 +225,151 @@ def _ejecutar(ejecucion_id: int):
 
 
 def _fallo(ejecucion_id, msg):
-    db.ejecutar("UPDATE ejecuciones SET estado='error', error=?, fin=? WHERE id=?", msg, db.ahora(), ejecucion_id)
+    # Un fallo de la ejecución (imagen sin construir, tiempo agotado…) nunca es «no encontrado».
+    db.ejecutar("UPDATE ejecuciones SET estado='error', resultado='no_consultado', error=?, fin=? WHERE id=?",
+                msg, db.ahora(), ejecucion_id)
 
 
-def _guardar(e, r, registro):
+def _resultado(r):
+    """Resultado de la ejecución. Las imágenes antiguas no lo traen: se deduce sin suponer «no encontrado»."""
+    if r.get("resultado") in ("encontrado", "no_encontrado", "incompleto", "no_consultado"):
+        return r["resultado"]
+    if r.get("error"):
+        return "no_consultado"
+    return "encontrado" if r.get("items") else "sin_cobertura"
+
+
+def _guardar(e, r, registro, salida_sha256=None):
     if not db.una("SELECT id FROM ejecuciones WHERE id=?", e["id"]):
         return  # el usuario borró la búsqueda mientras se ejecutaba
+    nuevas = []
     with db.tx() as c:
         orden = c.execute("SELECT COALESCE(MAX(orden),0) FROM hallazgos WHERE caso_id=?",
                           (e["caso_id"],)).fetchone()[0]
         for it in r.get("items", []):
             orden += 1
-            c.execute(
+            f = {"caso_id": e["caso_id"], "ejecucion_id": e["id"], "orden": orden,
+                 "herramienta": HERRAMIENTAS[e["herramienta"]]["nombre"], "tipo": it.get("tipo", "dato"),
+                 "titulo": (it.get("titulo") or "")[:500], "detalle": (it.get("detalle") or "")[:4000],
+                 "url": it.get("url"), "fuentes": it.get("fuentes") or [],
+                 "publicado_por": it.get("publicado_por", ""), "confianza": int(it.get("confianza", 50)),
+                 "pistas": it.get("pistas") or [], "datos": it.get("datos") or {}, "creado": db.ahora()}
+            # Ida y vuelta por JSON: la huella se calcula sobre lo mismo que se lee luego de la base de datos.
+            for k in ("fuentes", "pistas", "datos"):
+                f[k] = json.loads(json.dumps(f[k], ensure_ascii=False, default=str))
+            hid = c.execute(
                 "INSERT INTO hallazgos (caso_id, ejecucion_id, orden, herramienta, tipo, titulo, detalle, url,"
-                " fuentes, publicado_por, confianza, pistas, datos, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (e["caso_id"], e["id"], orden, HERRAMIENTAS[e["herramienta"]]["nombre"], it.get("tipo", "dato"),
-                 it.get("titulo", "")[:500], it.get("detalle", "")[:4000], it.get("url"),
-                 json.dumps(it.get("fuentes") or [], ensure_ascii=False), it.get("publicado_por", ""),
-                 int(it.get("confianza", 50)), json.dumps(it.get("pistas") or [], ensure_ascii=False),
-                 json.dumps(it.get("datos") or {}, ensure_ascii=False), db.ahora()))
-        c.execute("UPDATE ejecuciones SET estado=?, error=?, avisos=?, registro=?, fin=? WHERE id=?",
-                  ("error" if r.get("error") else "ok", r.get("error"),
+                " fuentes, publicado_por, confianza, pistas, datos, creado, huella)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (f["caso_id"], f["ejecucion_id"], f["orden"], f["herramienta"], f["tipo"], f["titulo"],
+                 f["detalle"], f["url"], json.dumps(f["fuentes"], ensure_ascii=False), f["publicado_por"],
+                 f["confianza"], json.dumps(f["pistas"], ensure_ascii=False),
+                 json.dumps(f["datos"], ensure_ascii=False), f["creado"], evidencias.huella(f))).lastrowid
+            capturable = _capturable(f["url"])
+            c.execute("INSERT INTO evidencias (hallazgo_id, estado, url) VALUES (?,?,?)",
+                      (hid, "pendiente" if capturable else "sin_url", f["url"] if capturable else None))
+            if capturable:
+                nuevas.append(hid)
+        c.execute("UPDATE ejecuciones SET estado=?, resultado=?, cobertura=?, salida_sha256=?, error=?, avisos=?,"
+                  " registro=?, fin=? WHERE id=?",
+                  ("error" if r.get("error") else "ok", _resultado(r),
+                   json.dumps(r.get("cobertura") or {}, ensure_ascii=False), salida_sha256, r.get("error"),
                    json.dumps(r.get("avisos") or [], ensure_ascii=False), registro, db.ahora(), e["id"]))
+    if nuevas and capturas_automaticas():
+        capturar(nuevas)
+
+
+# ---------- Capturas de las páginas de cada ficha ----------
+IMAGEN_CAPTURA = "sabueso/captura:latest"
+LOTE_CAPTURAS = 25
+_pool_capturas = ThreadPoolExecutor(max_workers=1)  # de una en una: no compiten con las búsquedas
+
+
+def _capturable(url):
+    return isinstance(url, str) and re.match(r"https?://[^/\s]+\.[^/\s]+", url) is not None
+
+
+def capturas_automaticas():
+    return ajustes.cargar().get("CAPTURAS_AUTO", "1") == "1"
+
+
+def captura_disponible():
+    try:
+        cliente().images.get(IMAGEN_CAPTURA)
+        return True
+    except (ImageNotFound, DockerException):
+        return False
+
+
+def capturar(hallazgo_ids):
+    """Pone en cola la captura de estas fichas (por lotes, en un único contenedor por lote)."""
+    ids = list(hallazgo_ids)
+    for i in range(0, len(ids), LOTE_CAPTURAS):
+        _pool_capturas.submit(_capturar, ids[i:i + LOTE_CAPTURAS])
+
+
+def _capturar(ids):
+    import io
+    import tarfile
+    filas = [f for f in (db.una("SELECT v.*, h.caso_id FROM evidencias v JOIN hallazgos h ON h.id=v.hallazgo_id "
+                                "WHERE v.hallazgo_id=? AND v.estado='pendiente'", i) for i in ids) if f]
+    if not filas:
+        return
+    for f in filas:
+        db.ejecutar("UPDATE evidencias SET estado='capturando' WHERE hallazgo_id=?", f["hallazgo_id"])
+    pedidos = [{"id": f["hallazgo_id"], "url": f["url"]} for f in filas]
+    ct = None
+    try:
+        ct = cliente().containers.run(
+            IMAGEN_CAPTURA, [], detach=True, environment={"SABUESO_CAPTURAS": json.dumps(pedidos)},
+            labels={"sabueso.ejecucion": "captura"}, mem_limit="1500m", shm_size="512m")
+        ct.wait(timeout=90 + 40 * len(pedidos))
+        salida = ct.logs(stdout=True, stderr=False).decode("utf-8", "replace")
+        linea = next((l for l in reversed(salida.splitlines()) if l.startswith(MARCA)), None)
+        if not linea:
+            raise RuntimeError("La herramienta de capturas terminó sin resultados.")
+        resultados = {r["id"]: r for r in json.loads(linea[len(MARCA):]).get("capturas", [])}
+        flujo, _ = ct.get_archive("/salida")
+        tar = tarfile.open(fileobj=io.BytesIO(b"".join(flujo)))
+        archivos = {os.path.basename(m.name): m for m in tar.getmembers() if m.isfile()}
+        for f in filas:
+            hid, r = f["hallazgo_id"], resultados.get(f["hallazgo_id"]) or {}
+            if not db.una("SELECT hallazgo_id FROM evidencias WHERE hallazgo_id=?", hid):
+                continue  # la ficha se borró mientras tanto
+            guardados = {}
+            if r.get("archivo"):  # la captura nueva sustituye a la anterior
+                evidencias.borrar_archivos([f])
+            for clave in ("archivo", "html"):
+                nombre = os.path.basename(r.get(clave) or "")
+                if nombre and nombre in archivos:
+                    destino = os.path.join(evidencias.carpeta_caso(f["caso_id"]), nombre)
+                    with tar.extractfile(archivos[nombre]) as src, open(destino, "wb") as dst:
+                        dst.write(src.read())
+                    # La huella la calcula la web sobre el archivo guardado, no se fía de la del contenedor.
+                    guardados[clave] = (os.path.relpath(destino, evidencias.DIR), evidencias.sha256_archivo(destino))
+            if "archivo" in guardados:
+                db.ejecutar("UPDATE evidencias SET estado='ok', url_final=?, titulo=?, http=?, archivo=?, sha256=?,"
+                            " html=?, html_sha256=?, tipo=?, fecha=?, error=NULL WHERE hallazgo_id=?",
+                            r.get("url_final"), (r.get("titulo") or "")[:300], r.get("http"),
+                            *guardados["archivo"], *(guardados.get("html") or (None, None)),
+                            r.get("tipo", "captura"), r.get("fecha") or db.ahora(), hid)
+            else:
+                # Si ya había una captura anterior, se conserva con su fecha y su huella.
+                db.ejecutar("UPDATE evidencias SET estado='error', error=? WHERE hallazgo_id=?",
+                            (r.get("error") or "No se pudo capturar la página.")[:500], hid)
+    except ImageNotFound:
+        _captura_fallida(filas, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+    except Exception as ex:  # noqa: BLE001
+        _captura_fallida(filas, str(ex)[:500])
+    finally:
+        if ct is not None:
+            try:
+                ct.remove(force=True)
+            except DockerException:
+                pass
+
+
+def _captura_fallida(filas, msg):
+    for f in filas:
+        db.ejecutar("UPDATE evidencias SET estado='error', error=? WHERE hallazgo_id=? AND estado='capturando'",
+                    msg, f["hallazgo_id"])

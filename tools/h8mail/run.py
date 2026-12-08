@@ -9,7 +9,7 @@ import sys
 from collections import defaultdict
 
 sys.path.insert(0, "/app")
-from sabueso_out import argumentos, ejecutar, emitir, item  # noqa: E402
+from sabueso_out import argumentos, consultada, ejecutar, emitir, item  # noqa: E402
 
 H = "h8mail"
 tipo, correo = argumentos(["correo"])
@@ -36,6 +36,11 @@ for env, clave in CLAVES.items():
         activas.append(clave)
 with open("/tmp/h8.ini", "w") as f:
     f.write("\n".join(lineas) + "\n")
+if not activas:
+    # Sin claves h8mail no consulta ninguna base: cero resultados no significaría «no encontrado».
+    emitir(H, error="No se ha consultado nada: h8mail no tiene ninguna clave configurada. "
+                    "Añádelas en Conexiones.")
+    sys.exit(0)
 
 codigo, _, err = ejecutar(["h8mail", "-t", correo, "-c", "/tmp/h8.ini", "-j", "/tmp/h8.json"], timeout=600)
 try:
@@ -45,6 +50,7 @@ except (OSError, ValueError):
     emitir(H, error=f"h8mail no generó resultados (código {codigo}). {err[-300:]}")
     sys.exit(0)
 
+consultada(len(activas))
 NOMBRES = {"LEAKLOOKUP_PUB": "Leak-Lookup (API pública)", "LEAKLOOKUP_PRIV": "Leak-Lookup",
            "HUNTER_PUB": "Hunter.io", "HUNTER_RELATED": "Hunter.io", "EMAILREP": "EmailRep",
            "HIBP": "Have I Been Pwned", "SNUSBASE": "Snusbase", "INTELX": "Intelligence X",
@@ -72,9 +78,5 @@ for t in datos.get("targets", []):
             datos={"fuente": fuente, "valores": valores},
         ))
 
-avisos = []
-if not activas:
-    avisos.append("h8mail no tiene ninguna clave configurada: rellena config/credenciales.env para obtener resultados.")
-else:
-    avisos.append("Fuentes activas: " + ", ".join(activas))
+avisos = ["Fuentes activas: " + ", ".join(activas)]
 emitir(H, items, avisos)

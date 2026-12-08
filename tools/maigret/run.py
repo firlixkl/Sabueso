@@ -1,10 +1,11 @@
 import glob
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, "/app")
-from sabueso_out import EMAIL_RE, argumentos, ejecutar, emitir, item  # noqa: E402
+from sabueso_out import EMAIL_RE, argumentos, consultada, ejecutar, emitir, item, no_consultada  # noqa: E402
 
 H = "Maigret"
 tipo, alias = argumentos(["alias"])
@@ -14,10 +15,19 @@ os.makedirs(out, exist_ok=True)
 
 # --no-recursion: Maigret NO debe seguir por su cuenta otros alias que encuentre.
 # Esos alias se devuelven como pistas para que el usuario decida.
-codigo, _, err = ejecutar([
+# --print-not-found y --print-errors: así se sabe qué sitios dijeron «no existe» y cuáles no
+# se pudieron comprobar (bloqueos, captchas, caídas), que no son lo mismo.
+codigo, salida, err = ejecutar([
     "maigret", alias, "--top-sites", top, "--timeout", "15", "--retries", "1",
-    "--no-progressbar", "--no-color", "--no-recursion", "-J", "simple", "-fo", out,
+    "--no-progressbar", "--no-color", "--no-recursion", "--print-not-found", "--print-errors",
+    "-J", "simple", "-fo", out,
 ], timeout=900)
+no_existe, fallos = 0, {}
+for marca, sitio, texto in re.findall(r"^\[([-?])\] ([^:\n]+): (.*)$", salida, re.M):
+    if marca == "-":
+        no_existe += 1
+    elif not texto.startswith("http"):  # «[?] sitio: https://…» es una cuenta parecida, no un error
+        fallos[sitio.strip()] = texto.strip() or "respuesta no concluyente"
 
 ficheros = glob.glob(f"{out}/*.json")
 if not ficheros:
@@ -27,6 +37,9 @@ if not ficheros:
 with open(ficheros[0], encoding="utf-8") as f:
     datos = json.load(f)
 
+consultada(no_existe + len(datos))
+for sitio, motivo in fallos.items():
+    no_consultada(sitio, motivo)
 items = []
 for sitio, r in datos.items():
     st = r.get("status") or {}
@@ -66,4 +79,5 @@ for sitio, r in datos.items():
         datos={"sitio": sitio, "http": r.get("http_status"), "ids": ids, "similar": similar},
     ))
 
-emitir(H, items, avisos=[f"Comprobados los {top} sitios más populares de la base de Maigret."])
+emitir(H, items, avisos=[f"Comprobados los {top} sitios más populares de la base de Maigret"
+                         + (f" ({len(fallos)} no se pudieron comprobar)." if fallos else ".")])

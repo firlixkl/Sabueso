@@ -88,6 +88,9 @@ PREFERENCIAS = [
      "min": 50, "max": 3000, "ayuda": "Los más populares primero. Más sitios = más resultados, pero más lento."},
     {"clave": "WMN_NSFW", "nombre": "Incluir sitios para adultos en WhatsMyName", "tipo": "si_no", "defecto": "0",
      "ayuda": "Desactivado por defecto."},
+    {"clave": "CAPTURAS_AUTO", "nombre": "Capturar la página de cada ficha", "tipo": "si_no", "defecto": "1",
+     "ayuda": "Guarda una captura de la página de cada ficha con su fecha y su huella SHA-256 (evidencia). "
+              "Abre cada página desde tu conexión, sin sesión iniciada."},
     {"clave": "REGION_TELEFONO", "nombre": "País por defecto de los teléfonos", "tipo": "texto", "defecto": "ES",
      "ayuda": "Se usa cuando escribes un número sin prefijo internacional (+34…). Código de dos letras: ES, MX, AR…"},
 ]

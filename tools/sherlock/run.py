@@ -4,7 +4,7 @@ import os
 import sys
 
 sys.path.insert(0, "/app")
-from sabueso_out import argumentos, ejecutar, emitir, item  # noqa: E402
+from sabueso_out import argumentos, consultada, ejecutar, emitir, item, no_consultada  # noqa: E402
 
 H = "Sherlock"
 tipo, alias = argumentos(["alias"])
@@ -12,7 +12,8 @@ out = "/tmp/sherlock"
 os.makedirs(out, exist_ok=True)
 
 codigo, _, err = ejecutar([
-    "sherlock", alias, "--csv", "--print-found", "--no-color",
+    # --print-all: el CSV incluye también los sitios que dijeron «no existe» y los que fallaron.
+    "sherlock", alias, "--csv", "--print-all", "--no-color",
     "--timeout", "15", "--folderoutput", out,
 ], timeout=900)
 
@@ -24,7 +25,13 @@ if not ficheros:
 items = []
 with open(ficheros[0], encoding="utf-8") as f:
     for fila in csv.DictReader(f):
-        if fila.get("exists") != "Claimed":
+        estado = fila.get("exists")
+        if estado in ("Unknown", "WAF"):
+            no_consultada(fila.get("name"), "bloqueado por un cortafuegos (WAF)" if estado == "WAF"
+                          else "error al consultar el sitio")
+            continue
+        consultada()
+        if estado != "Claimed":
             continue
         sitio, url = fila.get("name"), fila.get("url_user")
         items.append(item(

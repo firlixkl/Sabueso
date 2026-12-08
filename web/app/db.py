@@ -35,7 +35,10 @@ CREATE TABLE IF NOT EXISTS ejecuciones (
     comando TEXT,
     avisos TEXT DEFAULT '[]',
     error TEXT,
-    registro TEXT
+    registro TEXT,
+    resultado TEXT,               -- encontrado | no_encontrado | incompleto | no_consultado
+    cobertura TEXT DEFAULT '{}',  -- {"consultadas": n, "fallidas": [{"fuente", "motivo"}]}
+    salida_sha256 TEXT            -- huella de la respuesta original de la herramienta
 );
 CREATE TABLE IF NOT EXISTS hallazgos (
     id INTEGER PRIMARY KEY,
@@ -54,13 +57,30 @@ CREATE TABLE IF NOT EXISTS hallazgos (
     datos TEXT DEFAULT '{}',
     estado TEXT NOT NULL DEFAULT 'pendiente',
     nota TEXT DEFAULT '',
-    creado TEXT NOT NULL
+    creado TEXT NOT NULL,
+    huella TEXT                   -- SHA-256 del contenido de la ficha tal como se obtuvo
+);
+-- Captura de la página de cada ficha: archivo, fecha y huella SHA-256.
+CREATE TABLE IF NOT EXISTS evidencias (
+    hallazgo_id INTEGER PRIMARY KEY REFERENCES hallazgos(id) ON DELETE CASCADE,
+    estado TEXT NOT NULL DEFAULT 'pendiente',  -- pendiente | capturando | ok | error | sin_url
+    url TEXT,
+    url_final TEXT,
+    titulo TEXT,
+    http INTEGER,
+    archivo TEXT,                 -- ruta relativa a data/evidencias
+    sha256 TEXT,
+    html TEXT,
+    html_sha256 TEXT,
+    tipo TEXT,                    -- captura | documento
+    fecha TEXT,
+    error TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_h_caso ON hallazgos(caso_id);
 CREATE INDEX IF NOT EXISTS ix_b_caso ON busquedas(caso_id);
 """
 
-JSON_CAMPOS = {"fuentes", "pistas", "datos", "avisos", "extra"}
+JSON_CAMPOS = {"fuentes", "pistas", "datos", "avisos", "extra", "cobertura"}
 
 
 def ahora():
@@ -92,9 +112,16 @@ def con():
 
 def _migrar(c):
     """Añade a las bases de datos antiguas las columnas nuevas, sin tocar lo que ya hay."""
-    columnas = {r["name"] for r in c.execute("PRAGMA table_info(busquedas)")}
-    if "extra" not in columnas:  # datos de la búsqueda por nombre (apellidos, ciudad, empresa…)
-        c.execute("ALTER TABLE busquedas ADD COLUMN extra TEXT DEFAULT '{}'")
+    nuevas = {
+        "busquedas": {"extra": "TEXT DEFAULT '{}'"},  # datos de la búsqueda por nombre (apellidos, ciudad…)
+        "ejecuciones": {"resultado": "TEXT", "cobertura": "TEXT DEFAULT '{}'", "salida_sha256": "TEXT"},
+        "hallazgos": {"huella": "TEXT"},
+    }
+    for tabla, cols in nuevas.items():
+        existentes = {r["name"] for r in c.execute(f"PRAGMA table_info({tabla})")}
+        for col, tipo in cols.items():
+            if col not in existentes:
+                c.execute(f"ALTER TABLE {tabla} ADD COLUMN {col} {tipo}")
 
 
 @contextmanager
