@@ -3,7 +3,9 @@
  * los resultados son datos de terceros y nunca se interpretan como HTML. */
 "use strict";
 
-const TIPOS = { nombre: "Nombre", alias: "Alias", correo: "Correo", telefono: "Teléfono" };
+const TIPOS = { nombre: "Nombre", alias: "Alias", correo: "Correo", telefono: "Teléfono", imagen: "Imagen" };
+// Lo que se muestra de cada búsqueda: en las de imagen, el nombre del archivo (el valor es su SHA-256).
+const valorBusqueda = (b) => (b.tipo === "imagen" ? (b.extra || {}).nombre || `${b.valor.slice(0, 12)}…` : b.valor);
 const RÓTULO = { alias: "ALIAS:", correo: "CORREO:", telefono: "TELÉFONO:" };
 const EJEMPLO = { alias: "pacoperez84", correo: "nombre@dominio.es", telefono: "+34 612 345 678" };
 
@@ -246,10 +248,10 @@ function pintarLateral() {
     return h("div", { class: "registro-fila" + (estado.filtroBusqueda === b.id ? " filtrada" : "") },
       h("button", { class: "ir", type: "button", title: "Ver solo esta búsqueda",
         onclick: () => { estado.filtroBusqueda = estado.filtroBusqueda === b.id ? null : b.id; estado.abiertos.add(b.id); pintarLateral(); pintarResultados(); } },
-        h("span", { class: "t" }, `${TIPOS[b.tipo]}: `), h("span", { class: "v" }, b.valor),
+        h("span", { class: "t" }, `${TIPOS[b.tipo]}: `), h("span", { class: "v" }, valorBusqueda(b)),
         h("span", { class: "e" + (enCurso ? " en-curso" : "") },
           enCurso ? "buscando…" : `${b.n_hallazgos} fichas · ${fecha(b.creado)}`)),
-      h("button", { class: "borrar-x", type: "button", "aria-label": `Borrar la búsqueda ${b.valor}`, title: "Borrar esta búsqueda y sus fichas",
+      h("button", { class: "borrar-x", type: "button", "aria-label": `Borrar la búsqueda ${valorBusqueda(b)}`, title: "Borrar esta búsqueda y sus fichas",
         onclick: () => borrarBusqueda(b) }, "✕"));
   });
   $("#lateral").replaceChildren(
@@ -321,24 +323,93 @@ function camposNombre() {
   };
 }
 
+AYUDA.imagen = "Los metadatos se leen sin conexión. La búsqueda inversa automática envía la imagen a Yandex, Bing y TinEye: márcala solo si no te importa que salga del equipo. Siempre tienes además búsquedas preparadas para hacerla a mano.";
+
+function camposImagen() {
+  let archivo = null;
+  const vista = h("div", { class: "vista-imagen" }, h("span", { class: "muted" }, "Sin imagen"));
+  const nombreArchivo = h("span", { class: "muted" });
+  const fichero = h("input", { type: "file", id: "img-archivo", accept: "image/*,.heic,.heif", class: "oculto" });
+  const url = h("input", { type: "text", id: "q", placeholder: "https://… (o pega aquí la URL de la imagen)", autocomplete: "off", spellcheck: "false" });
+  const elegir = (f) => {
+    if (!f) return;
+    if (f.size > 25 * 1024 * 1024) { alert("La imagen pesa más de 25 MB."); return; }
+    archivo = f;
+    url.value = "";
+    nombreArchivo.textContent = `${f.name} · ${(f.size / 1024).toFixed(0)} KB`;
+    const u = URL.createObjectURL(f);
+    const i = h("img", { src: u, alt: f.name });
+    i.onerror = () => vista.replaceChildren(h("span", { class: "muted" }, "Sin vista previa (HEIC/TIFF): se analiza igual."));
+    vista.replaceChildren(i);
+  };
+  fichero.addEventListener("change", () => elegir(fichero.files[0]));
+  url.addEventListener("input", () => {
+    if (url.value.trim()) { archivo = null; fichero.value = ""; nombreArchivo.textContent = ""; vista.replaceChildren(h("span", { class: "muted" }, "Se descargará al buscar")); }
+  });
+  const zona = h("label", { class: "zona-imagen", for: "img-archivo" },
+    vista, h("div", {}, h("b", {}, "Elige una imagen"), " o arrástrala aquí", h("br"), nombreArchivo,
+      h("div", { class: "muted", style: "font-size:12px" }, "JPG, PNG, HEIC, WebP, GIF, TIFF · hasta 25 MB")), fichero);
+  for (const ev of ["dragover", "dragenter"]) zona.addEventListener(ev, (e) => { e.preventDefault(); zona.classList.add("encima"); });
+  for (const ev of ["dragleave", "drop"]) zona.addEventListener(ev, () => zona.classList.remove("encima"));
+  zona.addEventListener("drop", (e) => { e.preventDefault(); elegir(e.dataTransfer.files[0]); });
+  const enviar = async (elegidas) => {
+    const q = new URLSearchParams({ herramientas: elegidas.join(",") });
+    if (!elegidas.length) throw new Error("Elige al menos una herramienta.");
+    if (archivo) q.set("nombre", archivo.name);
+    else if (url.value.trim()) q.set("url", url.value.trim());
+    else throw new Error("Elige una imagen o pega su URL.");
+    const r = await fetch(`/api/casos/${estado.caso.id}/imagen?${q}`, {
+      method: "POST", cache: "no-store", body: archivo || undefined,
+      headers: archivo ? { "Content-Type": "application/octet-stream" } : {},
+    });
+    if (!r.ok) {
+      let msg = `Error ${r.status}`;
+      try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : msg; } catch (_) { /* nada */ }
+      throw new Error(msg);
+    }
+    archivo = null; fichero.value = ""; url.value = ""; nombreArchivo.textContent = "";
+    vista.replaceChildren(h("span", { class: "muted" }, "Sin imagen"));
+    return r.json();
+  };
+  return {
+    enviar,
+    campos: h("div", { class: "campos-imagen" }, zona,
+      h("div", { class: "consulta-fila" }, h("label", { for: "q", class: "rotulo" }, "URL:"), url)),
+    nota: h("div", { class: "muted", style: "font-size:12px" },
+      "La imagen se guarda en este equipo con su SHA-256. Con una URL, Sabueso la descarga desde tu conexión."),
+  };
+}
+
 function formularioConsulta() {
   const herrs = estado.herramientas.filter((x) => x.tipos.includes(estado.tipo));
   const esNombre = estado.tipo === "nombre";
+  const esImagen = estado.tipo === "imagen";
   const nom = esNombre ? camposNombre() : null;
+  const img = esImagen ? camposImagen() : null;
   const origen = esNombre && estado.rellenar ? estado.rellenar.origen : null;
   estado.rellenar = null;
   const entrada = h("input", { type: "text", id: "q", placeholder: EJEMPLO[estado.tipo], autocomplete: "off", spellcheck: "false" });
   const err = h("div", { class: "error-form", role: "alert" });
   const casillas = herrs.map((x) =>
     h("label", { title: x.descripcion + (x.conectada ? "" : ` · ${x.requiere}`), class: x.disponible ? "" : "no-disp" },
-      h("input", { type: "checkbox", value: x.id, checked: x.disponible && x.conectada, disabled: !x.disponible }),
+      h("input", { type: "checkbox", value: x.id, checked: x.disponible && x.conectada && !x.desmarcada, disabled: !x.disponible }),
       x.nombre + (x.disponible ? "" : " (sin construir)"),
+      x.aviso ? h("span", { class: "aviso-herr" }, `⚠ ${x.aviso}`) : null,
       x.disponible && !x.conectada
         ? h("a", { href: "#/conexiones", class: "sin-conectar" }, "sin conectar")
         : null));
   const lanzar = async (ev) => {
     ev.preventDefault();
     const elegidas = casillas.map((l) => l.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
+    if (esImagen) {
+      try {
+        const b = await img.enviar(elegidas);
+        err.textContent = "";
+        estado.abiertos.add(b.id);
+        await refrescar();
+      } catch (e) { err.textContent = e.message; }
+      return;
+    }
     const cuerpo = { tipo: estado.tipo, valor: entrada.value, herramientas: elegidas };
     if (esNombre) {
       cuerpo.datos = Object.fromEntries(Object.entries(nom.entradas).map(([k, i]) => [k, i.type === "checkbox" ? i.checked : i.value]));
@@ -364,7 +435,7 @@ function formularioConsulta() {
   ];
   const buscar = h("button", { class: "flecha", type: "submit" }, "BUSCAR");
   const filaHerr = h("div", { class: "fila-herr" },
-    h("span", { class: "rotulo-fila" }, esNombre ? "FUENTES" : "HERRAMIENTAS", esNombre ? ayuda(AYUDA.fuentes) : null),
+    h("span", { class: "rotulo-fila" }, esNombre ? "FUENTES" : "HERRAMIENTAS", esNombre ? ayuda(AYUDA.fuentes) : esImagen ? ayuda(AYUDA.imagen) : null),
     h("div", { class: "herramientas" }, casillas));
   return h("form", { id: "form-consulta", onsubmit: lanzar },
     h("div", { class: "pestanas", role: "group", "aria-label": "Tipo de búsqueda" }, pestañas),
@@ -377,6 +448,8 @@ function formularioConsulta() {
              h("div", { class: "opciones" }, h("span", { class: "rotulo-fila" }, "OPCIONES"), nom.opciones),
              buscar),
            filaHerr]
+        : esImagen
+        ? [img.campos, h("div", { class: "pie-consulta" }, img.nota, buscar), filaHerr]
         : [h("div", { class: "consulta-fila" },
              h("label", { for: "q", class: "rotulo" }, RÓTULO[estado.tipo]), entrada, buscar),
            filaHerr],
@@ -456,11 +529,12 @@ function grupoBusqueda(b) {
   const avisos = visibles.flatMap((e) => (e.avisos || []).map((a) => h("li", {}, `${e.nombre}: ${a}`)));
   det.append(...[
     h("summary", {},
-      h("span", { class: "gtitulo" }, `${TIPOS[b.tipo]}: ${b.valor}`),
+      h("span", { class: "gtitulo" }, `${TIPOS[b.tipo]}: ${valorBusqueda(b)}`),
       contextoNombre(b) ? h("span", { class: "gmeta" }, contextoNombre(b)) : null,
       h("span", { class: "gmeta" }, `${b.n_hallazgos} fichas · ${fecha(b.creado)}`),
       b.origen ? h("span", { class: "origen" }, `↳ pista de la ficha nº ${num(estado.caso, b.origen.orden)}`) : null),
     h("div", { class: "estado-herr" }, estados),
+    panelImagen(b),
     panelRelacionados(b),
     panelEnlaces(b),
     errores.length ? h("ul", { class: "avisos" }, errores) : null,
@@ -489,7 +563,23 @@ function plegable(clave, clase, abiertoPorDefecto, ...hijos) {
 
 function contextoNombre(b) {
   const x = b.extra || {};
+  if (b.tipo === "imagen") return `SHA-256 ${b.valor.slice(0, 16)}…`;
   return b.tipo === "nombre" ? [x.ciudad, x.empresa, x.profesion, x.estricta ? "estricta" : ""].filter(Boolean).join(" · ") : "";
+}
+
+function panelImagen(b) {
+  if (b.tipo !== "imagen") return null;
+  const x = b.extra || {};
+  const ve = b.imagen_url && ["jpg", "png", "gif", "webp", "avif", "bmp"].includes(x.ext);
+  return h("div", { class: "panel-imagen" },
+    ve ? h("a", { href: b.imagen_url, target: "_blank", rel: "noopener" }, h("img", { src: b.imagen_url, alt: x.nombre || "imagen", loading: "lazy" })) : null,
+    h("dl", {},
+      h("dt", {}, "Archivo"), h("dd", {}, `${x.nombre || "?"} · ${(x.ext || "").toUpperCase()} · ${((x.bytes || 0) / 1024).toFixed(0)} KB`),
+      h("dt", {}, "SHA-256"), h("dd", { class: "hash" }, b.valor),
+      h("dt", {}, "Recibida"), h("dd", {}, `${fecha(x.recibida)} · ${x.origen === "url" ? "descargada de la URL" : "archivo subido"}`),
+      x.url ? [h("dt", {}, "URL"), h("dd", {}, enlaceSeguro(x.url) ? h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, x.url) : x.url)] : null,
+      b.imagen_url ? [h("dt", {}, ""), h("dd", {}, h("a", { href: `${b.imagen_url}?descargar=1` }, "Descargar el original"),
+        h("span", { class: "muted" }, " · para arrastrarlo a las búsquedas preparadas"))] : null));
 }
 
 function panelEnlaces(b) {

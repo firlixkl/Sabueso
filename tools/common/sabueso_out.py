@@ -62,6 +62,19 @@ def item(tipo, titulo, detalle="", url=None, fuentes=None, publicado_por="",
     }
 
 
+def entidad(tipo, valor, **props):
+    """Un nodo para el grafo de relaciones: se identifica por «tipo:valor».
+
+    tipo: imagen | dispositivo | lugar | persona | web | cuenta | correo | alias | telefono
+    """
+    return {"id": f"{tipo}:{valor}", "tipo": tipo, "valor": valor, **{k: v for k, v in props.items() if v}}
+
+
+def relacion(origen, destino, tipo, **props):
+    """Una arista del grafo entre dos entidades (por su id): «imagen:… —hecha_con→ dispositivo:…»."""
+    return {"origen": origen, "destino": destino, "tipo": tipo, **{k: v for k, v in props.items() if v}}
+
+
 def emitir(herramienta, items=None, avisos=None, error=None):
     sys.stdout.write(MARCA + json.dumps({
         "herramienta": herramienta,

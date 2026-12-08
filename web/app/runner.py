@@ -1,7 +1,9 @@
 """Lanza cada herramienta en un contenedor efímero y guarda sus hallazgos."""
+import io
 import json
 import os
 import re
+import tarfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import docker
 from docker.errors import DockerException, ImageNotFound, NotFound
 
-from . import ajustes, db
+from . import ajustes, db, imagenes
 
 MARCA = "@@SABUESO@@"
 
@@ -58,6 +60,19 @@ for _f, (_n, _d) in NOMBRE.items():
     HERRAMIENTAS[f"nombre_{_f}"] = {"nombre": _n, "tipos": ["nombre"], "timeout": 300, "descripcion": _d,
                                     "imagen": "sabueso/nombre:latest", "red": RED_BUSCADOR,
                                     "fijo": {"SABUESO_FUENTE": _f}}
+# Búsqueda por imagen: una imagen (sabueso/imagen) con dos fuentes. La imagen se copia dentro del
+# contenedor antes de arrancarlo. Los metadatos se leen sin red; la búsqueda inversa envía la imagen
+# fuera y por eso viene desmarcada.
+HERRAMIENTAS["imagen_metadatos"] = {
+    "nombre": "Metadatos (EXIF)", "tipos": ["imagen"], "timeout": 300, "imagen": "sabueso/imagen:latest",
+    "sin_red": True, "archivo": True, "fijo": {"SABUESO_FUENTE": "metadatos"},
+    "descripcion": "Huella (SHA-256 y hash perceptual), cámara, fechas, GPS, autor y señales de edición. "
+                   "Se ejecuta sin conexión: la imagen no sale del equipo."}
+HERRAMIENTAS["imagen_inversa"] = {
+    "nombre": "Búsqueda inversa", "tipos": ["imagen"], "timeout": 400, "imagen": "sabueso/imagen:latest",
+    "archivo": True, "desmarcada": True, "fijo": {"SABUESO_FUENTE": "inversa"},
+    "aviso": "Envía la imagen a Yandex, Bing y TinEye.",
+    "descripcion": "Páginas donde aparece la imagen según Yandex, Bing y TinEye. Envía la imagen a esos servicios."}
 for _k, _h in HERRAMIENTAS.items():
     _h.setdefault("imagen", f"sabueso/{_k}:latest")
 HERRAMIENTAS["maigret"]["entorno"] = ["MAIGRET_TOP_SITES"]
@@ -173,12 +188,17 @@ def _ejecutar(ejecucion_id: int):
         return  # se borró antes de empezar
     h = HERRAMIENTAS[e["herramienta"]]
     args = [e["tipo"], e["valor"]]
+    archivo = None
+    if h.get("archivo"):  # búsqueda por imagen: la herramienta recibe la ruta de la copia
+        archivo = imagenes.de_busqueda({**e, "id": e["busqueda_id"]})
+        args = [e["tipo"], f"/entrada/{e['valor']}.{(e.get('extra') or {}).get('ext', 'img')}"]
     if e.get("extra"):
         args.append(json.dumps(e["extra"], ensure_ascii=False))
     fijo = "".join(f"-e {k}={v} " for k, v in h.get("fijo", {}).items())
-    red = f"--network {h['red']} " if h.get("red") else ""
-    comando = f"docker run --rm {red}{fijo}{h['imagen']} " + " ".join(
-        a if re.fullmatch(r"[\w@.+\-]+", a) else "'" + a.replace("'", "'\\''") + "'" for a in args)
+    red = "--network none " if h.get("sin_red") else f"--network {h['red']} " if h.get("red") else ""
+    copia = f"-v data/imagenes/{e['caso_id']}/{os.path.basename(args[1])}:{args[1]}:ro " if archivo else ""
+    comando = f"docker run --rm {red}{copia}{fijo}{h['imagen']} " + " ".join(
+        a if re.fullmatch(r"[\w@.+\-/]+", a) else "'" + a.replace("'", "'\\''") + "'" for a in args)
     db.ejecutar("UPDATE ejecuciones SET estado='ejecutando', inicio=?, comando=? WHERE id=?",
                 db.ahora(), comando, ejecucion_id)
     ct = None
@@ -191,12 +211,17 @@ def _ejecutar(ejecucion_id: int):
     try:
         if h.get("red"):
             _buscador_listo()
-        ct = cliente().containers.run(
-            h["imagen"], args, detach=True, network=h.get("red"),
-            environment=entorno, volumes=h.get("volumenes"),
+        if h.get("archivo") and not archivo:
+            raise RuntimeError("La imagen de esta búsqueda ya no está en data/imagenes.")
+        red_ct = {"network_mode": "none"} if h.get("sin_red") else {"network": h.get("red")}
+        ct = cliente().containers.create(
+            h["imagen"], args, environment=entorno, volumes=h.get("volumenes"),
             labels={"sabueso.ejecucion": str(ejecucion_id)},
-            name=f"sabueso-ejecucion-{ejecucion_id}", mem_limit="1g",
+            name=f"sabueso-ejecucion-{ejecucion_id}", mem_limit="1g", **red_ct,
         )
+        if archivo:  # se copia dentro (sin montar carpetas): funciona igual con Docker Desktop en Windows
+            ct.put_archive("/entrada", _tar(archivo, os.path.basename(args[1])))
+        ct.start()
         res = ct.wait(timeout=h["timeout"])
         salida = ct.logs(stdout=True, stderr=False).decode("utf-8", "replace")
         registro = ct.logs(stdout=False, stderr=True).decode("utf-8", "replace")[-20000:]
@@ -219,6 +244,17 @@ def _ejecutar(ejecucion_id: int):
                 ct.remove(force=True)
             except DockerException:
                 pass
+
+
+def _tar(ruta, nombre):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        info = t.gettarinfo(str(ruta), arcname=nombre)
+        info.uid = info.gid = 0
+        info.mode = 0o444
+        with open(ruta, "rb") as f:
+            t.addfile(info, f)
+    return buf.getvalue()
 
 
 def _fallo(ejecucion_id, msg):

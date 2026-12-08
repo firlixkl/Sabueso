@@ -3,12 +3,13 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ajustes, analisis, db, informe, runner
+from . import ajustes, analisis, db, imagenes, informe, runner
 
 ESTATICOS = Path(__file__).resolve().parent.parent / "static"
 app = FastAPI(title="Sabueso", docs_url="/api/docs", redoc_url=None)
@@ -26,6 +27,7 @@ async def sin_cache(request, call_next):
 def arrancar():
     db.con()
     runner.recuperar_interrumpidas()
+    imagenes.limpiar_huerfanas()
 
 
 # ---------- Modelos ----------
@@ -103,7 +105,8 @@ def herramientas():
     disp = runner.disponibles()
     con = _conectadas()
     return [{"id": k, **{x: h[x] for x in ("nombre", "tipos", "descripcion")}, "disponible": disp.get(k, False),
-             "conectada": con.get(k, True), "requiere": h.get("requiere")}
+             "conectada": con.get(k, True), "requiere": h.get("requiere"),
+             "desmarcada": h.get("desmarcada", False), "aviso": h.get("aviso")}
             for k, h in runner.HERRAMIENTAS.items()]
 
 
@@ -189,6 +192,8 @@ def ver_caso(caso_id: int):
             o = db.una("SELECT orden, titulo FROM hallazgos WHERE id=?", b["origen_hallazgo_id"])
             b["origen"] = o
         b["enlaces"] = analisis.enlaces_preparados(b)
+        if b["tipo"] == "imagen":
+            b["imagen_url"] = f"/api/busquedas/{b['id']}/imagen" if imagenes.de_busqueda(b) else None
     return {**c, "resumen": _resumen(caso_id), "busquedas": bs}
 
 
@@ -207,6 +212,7 @@ def borrar_caso(caso_id: int):
     _caso(caso_id)
     db.ejecutar("DELETE FROM casos WHERE id=?", caso_id)
     db.compactar()
+    imagenes.borrar_caso(caso_id)
     return Response(status_code=204)
 
 
@@ -216,6 +222,7 @@ def borrar_todo(d: Confirmacion):
         raise HTTPException(422, "Escribe BORRAR para confirmar.")
     db.ejecutar("DELETE FROM casos")
     db.compactar()
+    imagenes.borrar_todo()
     return Response(status_code=204)
 
 
@@ -226,6 +233,7 @@ def restablecer(d: Confirmacion):
         raise HTTPException(422, "Escribe BORRAR para confirmar.")
     db.ejecutar("DELETE FROM casos")
     db.compactar()
+    imagenes.borrar_todo()
     ajustes.restablecer()
     try:
         runner.ghunt_desconectar()
@@ -240,6 +248,8 @@ def restablecer(d: Confirmacion):
 def buscar(caso_id: int, d: BusquedaNueva):
     _caso(caso_id)
     extra = {}
+    if d.tipo == "imagen":
+        raise HTTPException(422, "La búsqueda por imagen se lanza desde la pestaña Imagen.")
     if d.tipo == "nombre":
         campos = d.datos
         if not campos:  # sin campos (p. ej. desde una pista): «Nombre Apellido1 Apellido2»
@@ -254,31 +264,77 @@ def buscar(caso_id: int, d: BusquedaNueva):
         error = analisis.validar(d.tipo, valor)
     if error:
         raise HTTPException(422, error)
-    posibles = [k for k, h in runner.HERRAMIENTAS.items() if d.tipo in h["tipos"]]
-    elegidas = [k for k in (d.herramientas or posibles) if k in posibles]
+    return _crear_busqueda(caso_id, d.tipo, valor, extra, d.herramientas, d.origen_hallazgo_id)
+
+
+def _crear_busqueda(caso_id, tipo, valor, extra, herramientas, origen_hallazgo_id):
+    posibles = [k for k, h in runner.HERRAMIENTAS.items() if tipo in h["tipos"]]
+    por_defecto = [k for k in posibles if not runner.HERRAMIENTAS[k].get("desmarcada")]
+    elegidas = [k for k in (herramientas if herramientas is not None else por_defecto) if k in posibles]
     if not elegidas:
         raise HTTPException(422, "Elige al menos una herramienta.")
-    if d.origen_hallazgo_id and not db.una("SELECT id FROM hallazgos WHERE id=? AND caso_id=?",
-                                           d.origen_hallazgo_id, caso_id):
+    if origen_hallazgo_id and not db.una("SELECT id FROM hallazgos WHERE id=? AND caso_id=?",
+                                         origen_hallazgo_id, caso_id):
         raise HTTPException(422, "La pista de origen no pertenece a este caso.")
     with db.tx() as c:
         bid = c.execute("INSERT INTO busquedas (caso_id, tipo, valor, extra, origen_hallazgo_id, creado) "
                         "VALUES (?,?,?,?,?,?)",
-                        (caso_id, d.tipo, valor, json.dumps(extra, ensure_ascii=False), d.origen_hallazgo_id,
+                        (caso_id, tipo, valor, json.dumps(extra, ensure_ascii=False), origen_hallazgo_id,
                          db.ahora())).lastrowid
         ids = [c.execute("INSERT INTO ejecuciones (busqueda_id, herramienta) VALUES (?,?)", (bid, k)).lastrowid
                for k in elegidas]
     for i in ids:
         runner.lanzar(i)
-    return {"id": bid, "tipo": d.tipo, "valor": valor, "herramientas": elegidas}
+    return {"id": bid, "tipo": tipo, "valor": valor, "herramientas": elegidas}
+
+
+@app.post("/api/casos/{caso_id}/imagen", status_code=201)
+async def buscar_imagen(caso_id: int, request: Request, nombre: str = "", url: str = "", herramientas: str = ""):
+    """Búsqueda por imagen: el cuerpo es el archivo tal cual (o vacío si se da una URL)."""
+    _caso(caso_id)
+    cuerpo = await request.body()
+    if len(cuerpo) > imagenes.MAX_BYTES:
+        raise HTTPException(413, "La imagen pesa más de 25 MB.")
+    url = url.strip()
+    elegidas = [x for x in herramientas.split(",") if x] or None
+
+    def crear():
+        contenido, nombre_url = (cuerpo, None) if cuerpo else imagenes.descargar(url)
+        extra = imagenes.guardar(caso_id, contenido, nombre or nombre_url or "", url=url or None)
+        return _crear_busqueda(caso_id, "imagen", extra["sha256"], extra, elegidas, None)
+
+    if not cuerpo and not url:
+        raise HTTPException(422, "Elige una imagen o pega su URL.")
+    try:
+        return await run_in_threadpool(crear)
+    except ValueError as e:
+        imagenes.limpiar_huerfanas()
+        raise HTTPException(422, str(e)) from e
+    except HTTPException:
+        imagenes.limpiar_huerfanas()
+        raise
+
+
+@app.get("/api/busquedas/{busqueda_id}/imagen")
+def ver_imagen(busqueda_id: int, descargar: bool = False):
+    b = db.una("SELECT * FROM busquedas WHERE id=?", busqueda_id)
+    p = imagenes.de_busqueda(b) if b else None
+    if not p:
+        raise HTTPException(404, "La imagen no existe.")
+    x = b["extra"]
+    return FileResponse(p, media_type=x.get("mime") or "application/octet-stream", filename=x.get("nombre"),
+                        content_disposition_type="attachment" if descargar else "inline",
+                        headers={"Content-Security-Policy": "default-src 'none'", "X-Content-Type-Options": "nosniff"})
 
 
 @app.delete("/api/busquedas/{busqueda_id}", status_code=204)
 def borrar_busqueda(busqueda_id: int):
-    if not db.una("SELECT id FROM busquedas WHERE id=?", busqueda_id):
+    b = db.una("SELECT * FROM busquedas WHERE id=?", busqueda_id)
+    if not b:
         raise HTTPException(404, "La búsqueda no existe.")
     db.ejecutar("DELETE FROM busquedas WHERE id=?", busqueda_id)
     db.compactar()
+    imagenes.borrar_si_no_se_usa(b)  # la imagen se borra si ninguna otra búsqueda del caso la usa
     return Response(status_code=204)
 
 
@@ -320,6 +376,9 @@ def marcar(hallazgo_id: int, d: HallazgoCambio):
 @app.get("/api/casos/{caso_id}/informe.pdf")
 def informe_pdf(caso_id: int, pendientes: bool = True, descartados: bool = False):
     caso = ver_caso(caso_id)
+    for b in caso["busquedas"]:
+        if b["tipo"] == "imagen":
+            b["miniatura"] = imagenes.miniatura(b)
     hs = _hallazgos(caso_id)
     pdf = informe.generar(caso, hs, pendientes=pendientes, descartados=descartados,
                           relacionados=analisis.relacionados(hs, caso["busquedas"]))

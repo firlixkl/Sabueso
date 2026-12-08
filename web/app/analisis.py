@@ -4,7 +4,7 @@ import unicodedata
 from collections import defaultdict
 from urllib.parse import quote_plus, urlparse
 
-TIPOS = {"nombre": "Nombre", "alias": "Alias", "correo": "Correo", "telefono": "Teléfono"}
+TIPOS = {"nombre": "Nombre", "alias": "Alias", "correo": "Correo", "telefono": "Teléfono", "imagen": "Imagen"}
 
 _VALIDOS = {
     "alias": re.compile(r"^[A-Za-z0-9._\-]{1,64}$"),
@@ -34,7 +34,7 @@ def normalizar(tipo, valor):
 
 
 def validar(tipo, valor):
-    if tipo not in TIPOS:
+    if tipo not in _VALIDOS:
         return "Tipo de búsqueda desconocido."
     if not _VALIDOS[tipo].match(valor or ""):
         return {"alias": "El alias solo puede tener letras, números, punto, guion y guion bajo.",
@@ -229,9 +229,33 @@ def _g(q, **extra):
     return "https://www.google.com/search?" + "&".join([f"q={quote_plus(q)}"] + [f"{k}={v}" for k, v in extra.items()])
 
 
+def enlaces_imagen(d):
+    """Búsqueda inversa a mano. Con URL, la imagen va ya cargada; con archivo, se abre el buscador para arrastrarla."""
+    u = d.get("url")
+    if u:
+        q = quote_plus(u)
+        enlaces = [
+            ("Google Lens", f"https://lens.google.com/uploadbyurl?url={q}", "El que más encuentra, sobre todo caras y lugares."),
+            ("Bing Visual Search", f"https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:{q}", "Páginas que incluyen la imagen."),
+            ("Yandex Imágenes", f"https://yandex.com/images/search?rpt=imageview&url={q}", "Muy bueno con caras y con webs de Europa del Este."),
+            ("TinEye", f"https://tineye.com/search?url={q}", "Copias exactas, con la fecha en que vio cada una por primera vez."),
+        ]
+    else:
+        enlaces = [
+            ("Google Lens", "https://lens.google.com/", "Arrastra la imagen (botón «Descargar» de arriba). El que más encuentra."),
+            ("Bing Visual Search", "https://www.bing.com/visualsearch", "Arrastra la imagen: páginas que la incluyen."),
+            ("Yandex Imágenes", "https://yandex.com/images/", "Pulsa el icono de la cámara y sube la imagen. Muy bueno con caras."),
+            ("TinEye", "https://tineye.com/", "Sube la imagen: copias exactas con la fecha en que las vio."),
+        ]
+    enlaces.append(("FotoForensics", "https://fotoforensics.com/", "Análisis de nivel de error (ELA) para ver zonas retocadas."))
+    return [{"nombre": e[0], "url": e[1], "nota": e[2]} for e in enlaces]
+
+
 def enlaces_preparados(b):
     """Enlaces listos para abrir a mano: sitios que no dejan buscar a los robots o piden sesión."""
     d = b.get("extra") or {}
+    if b.get("tipo") == "imagen":
+        return enlaces_imagen(d)
     if b.get("tipo") != "nombre" or not d.get("nombre"):
         return []
     n, a1, a2 = d["nombre"], d["apellido1"], d.get("apellido2", "")
