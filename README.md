@@ -16,9 +16,22 @@ que solo se enciende mientras busca.
 
 ### 1. Instalar
 
-En **Kali, Debian o Ubuntu** no hace falta instalar nada antes: `./sabueso.sh instalar` comprueba el sistema e instala
-lo que falte (Docker y Docker Compose v2), arranca Docker y da permiso a tu usuario para usarlo. Te pedirá tu
-contraseña de administrador cuando lo necesite y te pregunta antes de instalar nada.
+En **Kali, Debian o Ubuntu** no hace falta instalar nada antes. `./sabueso.sh instalar` primero revisa el equipo y
+te enseña qué hay (Docker, Docker Compose, permisos, puerto, espacio en disco, conexión y si Sabueso ya estaba
+instalado), qué sirve tal cual y qué va a cambiar. Después eliges el modo:
+
+| Modo | Qué hace |
+|---|---|
+| **1. Automática** (recomendada) | Lo hace todo de un tirón. Solo te pide la contraseña una vez, al principio, si hace falta. |
+| **2. Paso a paso** | Antes de cada cambio te explica qué va a hacer (y si usa `sudo` o es delicado) y te pregunta. |
+
+También puedes elegirlo directamente: `./sabueso.sh instalar --auto` o `./sabueso.sh instalar --paso-a-paso`.
+Para ver la revisión sin cambiar nada: `./sabueso.sh comprobar`.
+
+Lo que ya tienes y sirve **no se toca**: si Docker o Docker Compose ya están instalados en una versión válida se dejan
+tal cual; si tu Compose es antiguo se añade uno nuevo sin quitar el tuyo; Docker Desktop, Docker sin root o Podman no se
+modifican nunca. Tus casos (`data/`) y tu configuración (`config/credenciales.env`) se conservan siempre. Si el puerto
+8000 está ocupado, se usa el siguiente libre. Todo queda anotado en `instalacion.log`.
 
 Descarga el proyecto (mejor con `git clone`, que conserva los permisos) y entra en la carpeta. Si lo bajaste como zip
 o lo copiaste desde una carpeta compartida, el script pierde el permiso de ejecución: dáselo con `chmod +x`
@@ -42,7 +55,7 @@ construir, la web arranca igual y al final se indica cuál falló, para reintent
 <https://docs.docker.com/engine/install/> y después ejecuta `./sabueso.sh instalar`. Docker Desktop y Docker «rootless»
 no sirven: Sabueso usa el Docker del sistema (`/var/run/docker.sock`).
 
-Si algo falla, `./sabueso.sh comprobar` revisa Docker, Compose y los permisos, y te dice qué arreglar.
+Si algo falla, `./sabueso.sh comprobar` revisa el equipo y te dice qué falta, y `instalacion.log` guarda el detalle.
 
 ### 2. Usar
 
@@ -96,7 +109,7 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
 
 ```
 docker-compose.yml        web + 11 herramientas (perfil "herramientas": no arrancan solas)
-sabueso.sh                órdenes de instalación y mantenimiento
+sabueso.sh                órdenes de instalación y mantenimiento (código en scripts/)
 config/                   credenciales.env.example → credenciales.env
 data/sabueso.db           todos los casos (SQLite). Borra esta carpeta y no queda nada.
 web/                      FastAPI + interfaz sin dependencias + informe PDF (WeasyPrint)
