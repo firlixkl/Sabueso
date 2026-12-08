@@ -1,0 +1,12 @@
+# Los scripts y Dockerfiles se usan dentro de contenedores Linux: siempre con
+# saltos de línea LF, aunque se clone en Windows con core.autocrlf=true.
+* text=auto eol=lf
+# Los scripts de Windows, con CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# Binarios
+*.ttf binary
+*.png binary
+*.jpg binary
+*.ico binary

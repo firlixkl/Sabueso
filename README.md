@@ -16,6 +16,8 @@ que solo se enciende mientras busca.
 
 ### 1. Instalar
 
+> ¿Usas **Windows**? Salta a [Sabueso en Windows](#sabueso-en-windows).
+
 En **Kali, Debian o Ubuntu** no hace falta instalar nada antes. `./sabueso.sh instalar` primero revisa el equipo y
 te enseña qué hay (Docker, Docker Compose, permisos, puerto, espacio en disco, conexión y si Sabueso ya estaba
 instalado), qué sirve tal cual y qué va a cambiar. Después eliges el modo:
@@ -52,10 +54,51 @@ La primera instalación tarda varios minutos: descarga y construye 12 imágenes.
 construir, la web arranca igual y al final se indica cuál falló, para reintentarla con `./sabueso.sh construir <nombre>`.
 
 **Otros sistemas** (Fedora, Arch…): instala tú Docker y Docker Compose 2.24 o superior siguiendo
-<https://docs.docker.com/engine/install/> y después ejecuta `./sabueso.sh instalar`. Docker Desktop y Docker «rootless»
-no sirven: Sabueso usa el Docker del sistema (`/var/run/docker.sock`).
+<https://docs.docker.com/engine/install/> y después ejecuta `./sabueso.sh instalar`. En Linux, Docker Desktop y Docker
+«rootless» no sirven: Sabueso usa el Docker del sistema (`/var/run/docker.sock`).
 
 Si algo falla, `./sabueso.sh comprobar` revisa el equipo y te dice qué falta, y `instalacion.log` guarda el detalle.
+
+### Sabueso en Windows
+
+Funciona en **Windows 10 (21H2 o posterior) y Windows 11** con [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/).
+La web y las herramientas son exactamente las mismas que en Linux; solo cambia el script de instalación, que aquí es
+`sabueso.bat` (por dentro, `sabueso.ps1` en PowerShell).
+
+1. Descarga el proyecto: botón verde **Code → Download ZIP** en GitHub y descomprímelo, o `git clone`.
+2. Haz **doble clic en `sabueso.bat`**. La primera vez revisa el equipo y te enseña qué hay y qué va a cambiar
+   (WSL 2, Docker Desktop, Compose, puerto, espacio en disco, Internet). Eliges modo automático o paso a paso, igual que
+   en Linux. Si falta Docker Desktop lo instala con `winget`; Windows te pedirá permiso de administrador.
+3. Si se ha instalado WSL 2 o Docker Desktop, **reinicia el equipo**, abre Docker Desktop, acepta sus condiciones
+   (no hace falta crear cuenta) y vuelve a hacer doble clic en `sabueso.bat`.
+4. Al terminar se abre **http://127.0.0.1:8000** en el navegador. A partir de ahí, el doble clic en `sabueso.bat`
+   solo abre Docker Desktop si estaba cerrado, arranca la web y la abre.
+
+Las mismas órdenes que en Linux, desde una terminal (PowerShell o CMD) en la carpeta de Sabueso:
+
+```powershell
+.\sabueso.bat instalar      # o: instalar --auto / instalar --paso-a-paso
+.\sabueso.bat comprobar     # revisa el equipo sin cambiar nada
+.\sabueso.bat arrancar      # enciende la web y la abre
+.\sabueso.bat parar
+.\sabueso.bat               # lista todas las órdenes
+```
+
+Diferencias con Linux:
+
+- Necesita **Docker Desktop** en modo *contenedores de Linux* (el normal). Es gratis para uso personal, educativo y
+  empresas pequeñas; las grandes necesitan licencia de pago.
+- La web arranca sola cuando se abre Docker Desktop. Para que arranque al encender el equipo, activa en Docker Desktop
+  *Settings → General → Start Docker Desktop when you sign in*.
+- La hora de las búsquedas y del informe se toma de la zona horaria de Windows. Si sale mal, ponla a mano en
+  `config\credenciales.env`, por ejemplo `SABUESO_TZ=Europe/Madrid`.
+- `sabueso.bat` lanza PowerShell sin cambiar la directiva de ejecución del sistema (`-ExecutionPolicy Bypass` solo
+  para ese script).
+
+**Alternativa para quien ya trabaja con Linux dentro de Windows (WSL 2):** abre tu Ubuntu o Kali de WSL, clona el
+proyecto dentro de Linux (en `~`, no en `/mnt/c/…`, que es mucho más lento) y usa `./sabueso.sh instalar` como en
+cualquier Linux. Necesita systemd activado en WSL (lo está por defecto en las instalaciones nuevas de Ubuntu). No mezcles
+las dos formas: si tienes Docker Desktop con la integración de WSL activada, usa `sabueso.bat`.
 
 ### 2. Usar
 
@@ -109,7 +152,9 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
 
 ```
 docker-compose.yml        web + 11 herramientas (perfil "herramientas": no arrancan solas)
-sabueso.sh                órdenes de instalación y mantenimiento (código en scripts/)
+sabueso.sh                órdenes de instalación y mantenimiento en Linux (código en scripts/)
+sabueso.bat / sabueso.ps1 lo mismo para Windows con Docker Desktop
+docker-compose.windows.yml ajustes que sabueso.ps1 añade en Windows (hora local por TZ)
 config/                   credenciales.env.example → credenciales.env
 data/sabueso.db           todos los casos (SQLite). Borra esta carpeta y no queda nada.
 web/                      FastAPI + interfaz sin dependencias + informe PDF (WeasyPrint)
