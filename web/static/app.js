@@ -269,43 +269,55 @@ function pintarLateral() {
 
 // Campos de la búsqueda por nombre: [clave, rótulo, ejemplo, obligatorio]
 const CAMPOS_NOMBRE = [
-  ["nombre", "NOMBRE:", "José Luis", true], ["apellido1", "1.er APELLIDO:", "Pérez", true],
-  ["apellido2", "2.º APELLIDO:", "García (opcional)", false],
+  ["nombre", "Nombre", "José Luis", true], ["apellido1", "Primer apellido", "Pérez", true],
+  ["apellido2", "Segundo apellido", "García", false],
 ];
 const CONTEXTO_NOMBRE = [
-  ["ciudad", "Ciudad o provincia", "Valencia"], ["empresa", "Empresa o centro de estudios", "Mercadona"],
+  ["ciudad", "Ciudad o provincia", "Valencia"], ["empresa", "Empresa o centro", "Mercadona"],
   ["profesion", "Profesión", "enfermera"], ["pais", "País", "España"],
 ];
+const AYUDA = {
+  afinar: "Sirven para separar a las personas que se llaman igual: si aparecen en la misma página que el nombre, la ficha sube de confianza.",
+  diminutivos: "Busca también Paco por Francisco, Pepe por José… Trae más resultados, y más de otras personas.",
+  estricta: "Solo el nombre exactamente como lo escribes, sin variantes ni diminutivos. Con «Paco Pérez» descarta «Juan Paco Pérez» y «Paco Pérez Gómez»; con «Paco Pérez Gómez» descarta «Paco Pérez» a secas.",
+  fuentes: "Todas usan el buscador local SearXNG. Cada búsqueda trae además enlaces preparados para abrir a mano (Google, LinkedIn con tu sesión, BOE…).",
+};
+const ayuda = (texto) => h("span", { class: "ayuda", title: texto, "aria-label": texto, tabindex: "0" }, "?");
 
 function camposNombre() {
   const r = estado.rellenar || {};
   const entradas = {};
-  const campo = ([k, rot, ej, obl], grande) => {
+  const campo = ([k, , ej, obl], grande) => {
     const i = h("input", { type: "text", id: `n-${k}`, name: k, placeholder: ej, autocomplete: "off", spellcheck: "false",
       maxlength: grande ? "60" : "80", required: obl, value: r[k] || (k === "pais" ? "España" : null) });
     entradas[k] = i;
     return i;
   };
   const principales = h("div", { class: "nombre-campos" }, CAMPOS_NOMBRE.map((c) =>
-    h("label", { class: "nombre-campo" }, h("span", { class: "rotulo" }, c[1]), campo(c, true))));
+    h("label", { class: "nombre-campo" },
+      h("span", { class: "rotulo" }, c[1].toUpperCase(), c[3] ? null : h("span", { class: "opcional" }, " · opcional")),
+      campo(c, true))));
   const contexto = h("div", { class: "nombre-contexto" }, CONTEXTO_NOMBRE.map((c) =>
-    h("label", {}, h("span", { class: "muted" }, c[1]), campo([c[0], c[1], c[2], false], false))));
-  const dim = h("input", { type: "checkbox", id: "n-diminutivos", checked: !!r.diminutivos });
-  entradas.diminutivos = dim;
-  const estricta = h("input", { type: "checkbox", id: "n-estricta", checked: !!r.estricta });
-  entradas.estricta = estricta;
+    h("label", {}, h("span", {}, c[1]), campo([c[0], c[1], c[2], false], false))));
+  const resumenAfinar = h("span", { class: "afinar-resumen" });
+  const pintarResumen = () => {
+    const v = CONTEXTO_NOMBRE.map(([k]) => entradas[k].value.trim()).filter((x, n) => x && !(n === 3 && x === "España"));
+    resumenAfinar.textContent = v.length ? v.join(" · ") : "";
+  };
+  contexto.addEventListener("input", pintarResumen);
+  pintarResumen();
+  const casilla = (k, texto) => {
+    const i = h("input", { type: "checkbox", id: `n-${k}`, checked: !!r[k] });
+    entradas[k] = i;
+    return h("label", { class: "opcion" }, i, ` ${texto}`, ayuda(AYUDA[k]));
+  };
   return {
     entradas,
-    nodo: h("div", {},
-      principales,
-      h("details", { class: "nombre-mas", open: CONTEXTO_NOMBRE.some(([k]) => k !== "pais" && r[k]) || null },
-        h("summary", {}, "Datos para afinar (opcionales): ciudad, empresa, profesión…"),
-        h("p", { class: "muted" }, "Sirven para separar a las personas que se llaman igual: si aparecen en la misma página que el nombre, la ficha sube de confianza."),
-        contexto),
-      h("label", { class: "nombre-dim" }, dim,
-        " Buscar también diminutivos (Paco por Francisco, Pepe por José…). Traen más resultados de otras personas."),
-      h("label", { class: "nombre-dim" }, estricta,
-        " Búsqueda estricta: solo el nombre exactamente como lo escribes, sin variantes ni diminutivos. Con «Paco Pérez» descarta «Juan Paco Pérez» y «Paco Pérez Gómez»; con «Paco Pérez Gómez» descarta «Paco Pérez» a secas. Se pierden resultados a cambio de no mezclar personas.")),
+    persona: principales,
+    afinar: h("details", { class: "afinar", open: CONTEXTO_NOMBRE.some(([k]) => k !== "pais" && r[k]) || null },
+      h("summary", {}, "Afinar", ayuda(AYUDA.afinar), resumenAfinar),
+      contexto),
+    opciones: [casilla("diminutivos", "Diminutivos"), casilla("estricta", "Estricta")],
   };
 }
 
@@ -335,7 +347,10 @@ function formularioConsulta() {
     try {
       const b = await api("POST", `/api/casos/${estado.caso.id}/busquedas`, cuerpo);
       entrada.value = "";
-      if (esNombre) for (const i of Object.values(nom.entradas)) if (i.type !== "checkbox" && i.name !== "pais") i.value = "";
+      if (esNombre) {
+        for (const i of Object.values(nom.entradas)) if (i.type !== "checkbox" && i.name !== "pais") i.value = "";
+        nom.afinar.querySelector(".afinar-resumen").textContent = "";
+      }
       err.textContent = "";
       estado.abiertos.add(b.id);
       await refrescar();
@@ -347,20 +362,24 @@ function formularioConsulta() {
       onclick: () => { estado.tipo = t; const f = formularioConsulta(); $("#form-consulta").replaceWith(f); f.querySelector("input[type=text]").focus(); },
     }, TIPOS[t])),
   ];
+  const buscar = h("button", { class: "flecha", type: "submit" }, "BUSCAR");
+  const filaHerr = h("div", { class: "fila-herr" },
+    h("span", { class: "rotulo-fila" }, esNombre ? "FUENTES" : "HERRAMIENTAS", esNombre ? ayuda(AYUDA.fuentes) : null),
+    h("div", { class: "herramientas" }, casillas));
   return h("form", { id: "form-consulta", onsubmit: lanzar },
     h("div", { class: "pestanas", role: "group", "aria-label": "Tipo de búsqueda" }, pestañas),
     h("div", { class: "consulta" },
       esNombre
-        ? h("div", {}, nom.nodo,
-            origen ? h("div", { class: "origen", style: "margin-top:8px" }, "↳ Se enlazará a la ficha de la que sale esta pista. Revisa que el nombre y los apellidos estén en su casilla.") : null,
-            h("div", { class: "consulta-fila", style: "justify-content:flex-end;margin-top:10px" },
-              h("button", { class: "flecha", type: "submit" }, "BUSCAR")))
-        : h("div", { class: "consulta-fila" },
-            h("label", { for: "q", class: "rotulo" }, RÓTULO[estado.tipo]), entrada,
-            h("button", { class: "flecha", type: "submit" }, "BUSCAR")),
-      h("div", { class: "herramientas" }, casillas),
-      esNombre ? h("div", { class: "muted", style: "font-size:12px;margin-top:6px" },
-        "Usa el buscador local SearXNG. Además de las fichas, cada búsqueda trae enlaces preparados para abrir a mano (Google, LinkedIn con tu sesión, BOE…).") : null,
+        ? [nom.persona,
+           origen ? h("div", { class: "origen", style: "margin-top:8px" }, "↳ Pista de una ficha: revisa que el nombre y los apellidos estén cada uno en su casilla.") : null,
+           nom.afinar,
+           h("div", { class: "pie-consulta" },
+             h("div", { class: "opciones" }, h("span", { class: "rotulo-fila" }, "OPCIONES"), nom.opciones),
+             buscar),
+           filaHerr]
+        : [h("div", { class: "consulta-fila" },
+             h("label", { for: "q", class: "rotulo" }, RÓTULO[estado.tipo]), entrada, buscar),
+           filaHerr],
       err));
 }
 
