@@ -305,7 +305,7 @@ function camposNombre() {
       h("label", { class: "nombre-dim" }, dim,
         " Buscar también diminutivos (Paco por Francisco, Pepe por José…). Traen más resultados de otras personas."),
       h("label", { class: "nombre-dim" }, estricta,
-        " Búsqueda estricta: solo ese nombre exacto. Descarta «Julián Felipe Corredor» o, si pones los dos apellidos, «Felipe Corredor Tolosa»; acepta «Felipe Corredor» a secas.")),
+        " Búsqueda estricta: solo el nombre exactamente como lo escribes, sin variantes ni diminutivos. Con «Paco Pérez» descarta «Juan Paco Pérez» y «Paco Pérez Gómez»; con «Paco Pérez Gómez» descarta «Paco Pérez» a secas. Se pierden resultados a cambio de no mezclar personas.")),
   };
 }
 

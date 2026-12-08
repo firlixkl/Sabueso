@@ -18,7 +18,7 @@ import urllib.request
 
 sys.path.insert(0, "/app")
 from sabueso_out import EMAIL_RE, emitir, item, log  # noqa: E402
-from variantes import aparece, buscar_en, diminutivos_de, formas, variantes  # noqa: E402
+from variantes import aparece, buscar_en, diminutivos_de, formas, normal, variantes  # noqa: E402
 
 FUENTES = {
     "web": "Web general",
@@ -70,8 +70,11 @@ CONTEXTO = {k: (datos.get(k) or "").strip() for k in ("ciudad", "empresa", "prof
 CONTEXTO = {k: v for k, v in CONTEXTO.items() if v}
 F = formas(datos)
 ESTRICTA = bool(datos.get("estricta"))
+NUCLEO = normal(f'{datos["nombre"]} {datos["apellido1"]}')
 VARIANTES = variantes(datos, bool(datos.get("diminutivos")), ESTRICTA)
 completo, corto, invertido = f'"{F["completo"]}"', f'"{F["corto"]}"', f'"{F["invertido"]}"'
+if ESTRICTA:  # estricta: se busca solo el nombre tal cual, nunca recortado ni con diminutivos
+    corto = completo
 tiene_a2 = bool(datos.get("apellido2"))
 
 
@@ -99,11 +102,11 @@ def consultas():
         return [f"{corto} site:{s}" for s in ("facebook.com", "instagram.com", "x.com", "tiktok.com")]
     # web general
     qs = [completo] + [f'{completo} "{v}"' for v in CONTEXTO.values()]
-    if tiene_a2 and ciudad:
+    if tiene_a2 and ciudad and not ESTRICTA:
         qs.append(f'{corto} "{ciudad}"')
     if not tiene_a2 and not CONTEXTO:
         qs.append(f"{completo} España")
-    if datos.get("diminutivos"):
+    if datos.get("diminutivos") and not ESTRICTA:
         a = " ".join(x for x in (datos["apellido1"], datos.get("apellido2")) if x)
         qs += [f'"{d.title()} {a}"' for d in diminutivos_de(datos["nombre"])[:3]]
     return qs
@@ -265,7 +268,7 @@ for url, r in resultados.items():
         continue
     titulo, extracto = r.get("title") or "", r.get("content") or ""
     texto = f"{titulo} {extracto}"
-    v = buscar_en(texto, VARIANTES, ESTRICTA)
+    v = buscar_en(texto, VARIANTES, ESTRICTA, NUCLEO)
     if not v:
         descartados += 1
         continue

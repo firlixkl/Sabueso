@@ -68,8 +68,8 @@ def variantes(d: dict, con_diminutivos=False, estricta=False) -> list[dict]:
 
     def añadir(texto, etiqueta, peso, forma="completa"):
         """forma: completa (nombre y todos los apellidos), corta (falta el 2.º apellido) o invertida."""
-        if estricta and forma == "aproximada":
-            return
+        if estricta and forma in ("aproximada", "corta"):
+            return  # estricta: solo el nombre tal cual lo escribiste (y su forma «Apellidos, Nombre»)
         p = normal(texto)
         if p and all(v["patron"] != p for v in vs):
             vs.append({"texto": texto, "patron": p, "etiqueta": etiqueta, "peso": peso, "forma": forma})
@@ -85,7 +85,7 @@ def variantes(d: dict, con_diminutivos=False, estricta=False) -> list[dict]:
     else:
         añadir(f"{n} {a1}", "nombre y apellido", 45)
         añadir(f"{a1}, {n}", "apellido, nombre (formato oficial)", 45, "invertida")
-    if con_diminutivos:
+    if con_diminutivos and not estricta:
         for dim in diminutivos_de(n):
             añadir(f"{dim.title()} {a1} {a2}".strip(), f"diminutivo «{dim.title()}»", 30)
             if a2:
@@ -116,38 +116,57 @@ def _pegada(p):
     return mayuscula and separador.strip() == "" and len(palabra) > 1 and palabra not in NO_NOMBRE
 
 
-def _exacta(palabras, v):
-    """Modo estricto: el nombre aparece sin otro nombre delante ni otro apellido detrás.
+def _limpia(palabras, i, k):
+    """La aparición palabras[i:i+k] no tiene otro nombre delante ni otro apellido detrás."""
+    antes = palabras[i - 1] if i > 0 else None
+    despues = palabras[i + k] if i + k < len(palabras) else None
+    return not (antes and _pegada(antes)) and not (despues and _pegada(despues))
 
-    Descarta «Julián Felipe Corredor» y, si buscas «Felipe Corredor Font», también «Felipe Corredor Tolosa».
-    """
-    objetivo = v["patron"].split()
+
+def _apariciones(palabras, objetivo):
     k = len(objetivo)
-    for i in range(len(palabras) - k + 1):
-        if [w for w, _, _ in palabras[i:i + k]] != objetivo:
-            continue
+    return [i for i in range(len(palabras) - k + 1) if [w for w, _, _ in palabras[i:i + k]] == objetivo]
+
+
+def _exacta(palabras, vs, nucleo):
+    """Modo estricto: el nombre aparece exactamente como se escribió, y ninguna otra persona con
+    ese nombre y apellido aparece en el mismo resultado.
+
+    Buscando «Paco Pérez Gómez» descarta «Juan José Paco Pérez Gómez», «Paco Pérez Gómez Tolosa» y
+    también una página que diga «Paco Pérez» y en otro sitio «Paco Pérez Sánchez» (puede ser otro).
+    Buscando «Paco Pérez» descarta «Paco Pérez Gómez»: sin segundo apellido es exactamente «Paco Pérez».
+    """
+    # 1. Ninguna aparición de «nombre apellido1» puede llevar pegado otro nombre u otro apellido,
+    #    salvo cuando lo que lleva detrás es justo el segundo apellido buscado.
+    completos = {tuple(v["patron"].split()) for v in vs if v["forma"] == "completa"}
+    for i in _apariciones(palabras, nucleo):
+        if any(tuple(w for w, _, _ in palabras[i:i + len(c)]) == c for c in completos):
+            continue  # es una aparición del nombre completo: se comprueba en el paso 2
         antes = palabras[i - 1] if i > 0 else None
-        despues = palabras[i + k] if i + k < len(palabras) else None
-        if v["forma"] == "invertida":  # «Corredor Font, Felipe» + «Julián» detrás = otro nombre
-            if despues and _pegada(despues):
-                continue
-        else:
-            if antes and _pegada(antes):
-                continue
-            if v["forma"] == "corta" and despues and _pegada(despues):
-                continue
-        return True
-    return False
+        despues = palabras[i + len(nucleo)] if i + len(nucleo) < len(palabras) else None
+        if (antes and _pegada(antes)) or (despues and _pegada(despues)):
+            return None
+    # 2. Debe aparecer al menos una forma válida, limpia, y ninguna sucia.
+    hallada = None
+    for v in vs:
+        obj = v["patron"].split()
+        for i in _apariciones(palabras, obj):
+            if not _limpia(palabras, i, len(obj)):
+                return None
+            if not hallada or v["peso"] > hallada["peso"]:
+                hallada = v
+    return hallada
 
 
-def buscar_en(texto: str, vs: list[dict], estricta=False):
-    """Devuelve la variante de más peso que aparece entera en el texto, o None."""
+def buscar_en(texto: str, vs: list[dict], estricta=False, nucleo=None):
+    """Devuelve la variante de más peso que aparece entera en el texto, o None.
+
+    nucleo: «nombre apellido1» normalizado, para el modo estricto.
+    """
     if estricta:
-        palabras = _palabras(texto)
-        hallada = [v for v in vs if _exacta(palabras, v)]
-    else:
-        t = f" {normal(texto)} "
-        hallada = [v for v in vs if f" {v['patron']} " in t]
+        return _exacta(_palabras(texto), vs, (nucleo or "").split())
+    t = f" {normal(texto)} "
+    hallada = [v for v in vs if f" {v['patron']} " in t]
     return max(hallada, key=lambda v: v["peso"]) if hallada else None
 
 
