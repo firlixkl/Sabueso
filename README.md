@@ -14,11 +14,37 @@ que solo se enciende mientras busca.
 
 ## Arranque rápido
 
-Necesitas Docker con el plugin Compose (en Kali: `sudo apt install docker.io docker-compose` y estar en el grupo `docker`).
+### 1. Instalar
+
+En **Kali, Debian o Ubuntu** no hace falta instalar nada antes: `./sabueso.sh instalar` comprueba el sistema e instala
+lo que falte (Docker y Docker Compose v2), arranca Docker y da permiso a tu usuario para usarlo. Te pedirá tu
+contraseña de administrador cuando lo necesite y te pregunta antes de instalar nada.
+
+Descarga el proyecto (mejor con `git clone`, que conserva los permisos) y entra en la carpeta. Si lo bajaste como zip
+o lo copiaste desde una carpeta compartida, el script pierde el permiso de ejecución: dáselo con `chmod +x`
+(con **+**, no con -).
 
 ```bash
+cd Sabueso                 # o Sabueso-main si lo descargaste como zip
+chmod +x sabueso.sh        # dar permiso de ejecución (solo hace falta una vez)
 ./sabueso.sh instalar      # primera vez: crea config/credenciales.env, construye todo y arranca la web
 ```
+
+Si `./sabueso.sh` sigue dando «permission denied», ejecútalo con `bash sabueso.sh instalar`: funciona igual sin el
+permiso. Si la carpeta está en una carpeta compartida de la máquina virtual (`/media/sf_…`), cópiala antes a tu home.
+
+No hace falta `sudo` para ejecutar `sabueso.sh`: ya lo pide él cuando lo necesita.
+
+La primera instalación tarda varios minutos: descarga y construye 12 imágenes. Si alguna herramienta no se puede
+construir, la web arranca igual y al final se indica cuál falló, para reintentarla con `./sabueso.sh construir <nombre>`.
+
+**Otros sistemas** (Fedora, Arch…): instala tú Docker y Docker Compose 2.24 o superior siguiendo
+<https://docs.docker.com/engine/install/> y después ejecuta `./sabueso.sh instalar`. Docker Desktop y Docker «rootless»
+no sirven: Sabueso usa el Docker del sistema (`/var/run/docker.sock`).
+
+Si algo falla, `./sabueso.sh comprobar` revisa Docker, Compose y los permisos, y te dice qué arreglar.
+
+### 2. Usar
 
 Abre **http://127.0.0.1:8000**. A partir de ahí:
 

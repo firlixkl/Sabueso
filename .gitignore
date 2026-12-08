@@ -1,0 +1,4 @@
+data/
+config/credenciales.env
+__pycache__/
+*.pyc
