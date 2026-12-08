@@ -49,7 +49,7 @@ permiso. Si la carpeta está en una carpeta compartida de la máquina virtual (`
 
 No hace falta `sudo` para ejecutar `sabueso.sh`: ya lo pide él cuando lo necesita.
 
-La primera instalación tarda varios minutos: descarga y construye 17 imágenes, más el buscador local SearXNG. Si alguna herramienta no se puede
+La primera instalación tarda varios minutos: descarga y construye 18 imágenes, más el buscador local SearXNG. Si alguna herramienta no se puede
 construir, la web arranca igual y al final se indica cuál falló, para reintentarla con `./sabueso.sh construir <nombre>`.
 
 **Otros sistemas** (Fedora, Arch…): instala tú Docker y Docker Compose 2.24 o superior siguiendo
@@ -99,7 +99,7 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
    | Teléfono | PhoneInfoga (numeración), Búsqueda web (páginas que mencionan el número), Ignorant |
    | Imagen | Metadatos (EXIF), Búsqueda inversa (opcional: Yandex, Bing y TinEye) |
    | Empresa | Registro mercantil (BORME), Directorios y CIF, OpenCorporates (opcional, con token) |
-   | Dominio | Whois / RDAP, DNS y alojamiento, Subdominios (certificados públicos) |
+   | Dominio | Whois / RDAP, DNS y alojamiento, Subdominios (certificados públicos), Correos y empleados (theHarvester, buscador, Hunter.io) |
    **Búsqueda por nombre.** Nombre y primer apellido son obligatorios; el segundo apellido, la ciudad, la empresa,
    la profesión y el país son opcionales y sirven para separar a las personas que se llaman igual (si aparecen en la
    misma página que el nombre, la ficha sube de confianza). Se reconocen las variantes habituales: con o sin tildes,
@@ -142,6 +142,12 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
      (Google, Microsoft 365, Meta, Mailchimp…), SPF, DMARC y responsable de la zona. Captura la portada de la web.
    - **Subdominios**: los que aparecen en los certificados públicos (crt.sh y Cert Spotter), cuáles siguen
      activos y cuáles llaman la atención (vpn, webmail, intranet, pruebas…).
+   - **Correos y empleados**: correos «@dominio» que encuentran theHarvester (fuentes gratuitas) y el buscador local
+     (páginas y PDF, con la página como evidencia), empleados con perfil de LinkedIn que nombran a la empresa y, si
+     tienes la clave de Hunter.io (Conexiones → h8mail), su lista de correos y cargos. Con los correos y los nombres
+     deduce el **patrón** (nombre.apellido@, inicial+apellido@…) y propone el correo probable de cada empleado, como
+     pista para comprobarlo con Holehe o Filtraciones. Un correo deducido **no está comprobado** y la pista lo dice; solo
+     se proponen si al menos 2 correos confirman el patrón. Los correos genéricos (info@, rrhh@…) se listan aparte.
 3. Cada resultado es una **ficha** con: herramienta, lo encontrado, URL de origen, quién lo publicó y nivel de confianza
    (sube cuando varias herramientas coinciden en el mismo sitio).
 4. Sella cada ficha como **VÁLIDO** o **DESCARTAR** (vuelve a pulsar para quitar el sello).
@@ -164,7 +170,7 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
 ## Cómo está hecho
 
 ```
-docker-compose.yml        web + buscador SearXNG + 16 herramientas (incluidas «captura», «imagen», «empresa» y «dominio») (perfil "herramientas": no arrancan solas)
+docker-compose.yml        web + buscador SearXNG + 17 herramientas (incluidas «captura», «imagen», «empresa», «dominio» y «correos») (perfil "herramientas": no arrancan solas)
 searxng/settings.yml      configuración del buscador local (sin puertos abiertos, red interna sabueso_buscador)
 sabueso.sh                órdenes de instalación y mantenimiento (código en scripts/)
 config/                   credenciales.env.example → credenciales.env
@@ -187,7 +193,8 @@ Las empresas y dominios añaden los nodos `empresa` (por su denominación normal
 `dominio`, `subdominio`, `ip`, `organizacion` (registrador, alojamiento) y `servicio` (Google Workspace…), y las
 aristas `administrador_de`, `apoderado_de`, `consejero_de`, `socio_unico_de`, `liquidador_de`, `cargo_en` (con cargo,
 fecha y si fue nombramiento o cese), `antes_llamada`, `web_de`, `titular_de`, `contacto_de`, `registrado_con`,
-`usa_dns`, `resuelve_a`, `pertenece_a`, `subdominio_de`, `correo_en` y `usa`. Las personas del BORME van como
+`usa_dns`, `resuelve_a`, `pertenece_a`, `subdominio_de`, `correo_en`, `usa`, `de_dominio`, `trabaja_en`, `correo_de`,
+`publicado_en` y `posible_correo_de` (correo deducido, marcado con `deducido`). Las personas del BORME van como
 `persona:Nombre Apellidos` (con el nombre delante, como en el resto de Sabueso).
 
 - La web solo escucha en `127.0.0.1`. Para lanzar las herramientas usa el socket de Docker del equipo
@@ -221,11 +228,14 @@ fecha y si fue nombramiento o cese), `antes_llamada`, `web_de`, `titular_de`, `c
 - **BORME**: depende de que el buscador encuentre los PDF del BORME. Los asientos se leen del texto del PDF; si el
   BOE cambiara el formato, la ficha resumen saldría vacía y quedan las búsquedas preparadas.
 - **Whois** de los **.es**: Red.es no lo ofrece de forma pública.
+- **Correos y empleados**: theHarvester necesita Python 3.14 y se instala desde su repositorio; si su instalación
+  fallara, la herramienta avisa y sigue con el buscador (y Hunter.io). Los empleados salen de lo que LinkedIn deja ver
+  en los buscadores: no es la plantilla completa. Los correos deducidos hay que comprobarlos.
 - **Subdominios**: crt.sh se satura a menudo; si no responde, se usa Cert Spotter (con límite de consultas por hora).
 
 ## Próximamente
 
-Correos y empleados de la empresa (theHarvester) y el grafo de relaciones del caso.
+El grafo de relaciones del caso.
 
 ## Licencias de terceros
 

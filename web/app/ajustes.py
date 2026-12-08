@@ -37,7 +37,8 @@ CONEXIONES = [
              "pasos": ["Crea una cuenta gratuita en hunter.io.",
                        "Ve a «API» en el menú de tu cuenta (hunter.io/api-keys).",
                        "Copia la clave que aparece («API key») y pégala aquí.",
-                       "Sirve para encontrar otros correos de la misma empresa o dominio."],
+                       "Sirve para encontrar otros correos de la misma empresa o dominio. También la usa "
+                       "«Correos y empleados» (búsqueda por dominio) para sacar los correos y el patrón."],
              "enlace": "https://hunter.io/api-keys"},
             {"clave": "H8_EMAILREP", "nombre": "EmailRep", "secreto": True, "gratis": True,
              "pasos": ["Abre emailrep.io/key y rellena el formulario para pedir una clave gratuita.",
