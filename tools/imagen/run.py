@@ -523,20 +523,38 @@ async def _miniaturas(urls):
 
 
 def comparar(contenido, ph_propio, dh_propio):
-    """(categoría, similitud %, distancia, miniatura JPEG en base64) de una miniatura encontrada."""
+    """(categoría, similitud %, distancia, miniatura JPEG en base64, (phash, dhash) de la encontrada)."""
     import base64
     try:
         img = _abrir(contenido)
-        dist = min(distancia(phash(img), ph_propio), distancia(dhash(img), dh_propio))
+        huella = (phash(img), dhash(img))
+        dist = min(distancia(huella[0], ph_propio), distancia(huella[1], dh_propio))
         img.thumbnail((320, 320))
         buf = io.BytesIO()
         img.convert("RGB").save(buf, "JPEG", quality=82)
         b64 = base64.b64encode(buf.getvalue()).decode()
     except Exception:  # noqa: BLE001
-        return "sin_miniatura", None, None, None
+        return "sin_miniatura", None, None, None, None
     cat = "misma" if dist <= 8 else "editada" if dist <= 20 else "parecida"
     # 0 bits distintos = 100 %; dos fotos sin relación suelen estar en torno a 32 bits (≈ 30 %)
-    return cat, max(0, round(100 * (1 - (min(dist, 40) / 40) ** 1.5))), dist, b64
+    return cat, max(0, round(100 * (1 - (min(dist, 40) / 40) ** 1.5))), dist, b64, huella
+
+
+def _limpiar_url(u):
+    """Quita los parámetros de seguimiento que añaden los buscadores (utm_*, yandex…)."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    try:
+        x = urlsplit(u)
+        q = [(k, v) for k, v in parse_qsl(x.query, keep_blank_values=True)
+             if not k.lower().startswith(("utm_", "fbclid", "gclid", "yclid"))]
+        return urlunsplit((x.scheme, x.netloc, x.path, urlencode(q), x.fragment))
+    except ValueError:
+        return u
+
+
+def _misma_imagen(a, b):
+    """¿Dos miniaturas encontradas son la misma imagen? (para no repetirla una vez por página)."""
+    return a and b and min(distancia(a[0], b[0]), distancia(a[1], b[1])) <= 6
 
 
 def inversa(ruta, extra):
@@ -589,39 +607,65 @@ def inversa(ruta, extra):
 
     minis = asyncio.run(_miniaturas([p["datos"]["miniatura"] for p in paginas.values()
                                      if (p["datos"].get("miniatura") or "").startswith("http")])) if ph_propio else {}
+    # 1) Cada página con su comparación. 2) Las páginas que muestran la MISMA imagen encontrada se
+    # juntan en una sola coincidencia: «esta foto aparece en estas N páginas».
+    grupos = []
     for p in paginas.values():
         d = p["datos"]
-        motores = list(dict.fromkeys(p["motores"]))
-        sitio = d.get("sitio") or urlparse(p["url"]).netloc.removeprefix("www.")
-        cat, similitud, dist, b64 = (comparar(minis[d["miniatura"]], ph_propio, dh_propio)
-                                     if minis.get(d.get("miniatura")) else ("sin_miniatura", None, None, None))
-        etiqueta, conf = CATEGORIAS[cat]
-        conf = min(95, (conf or p["conf"]) + 5 * (len(motores) - 1))
-        lineas = []
-        if d.get("titulo"):
-            lineas.append(f"Página: {d['titulo']}")
-        if d.get("texto"):
-            lineas.append(d["texto"][:300])
-        lineas.append(f"Por qué: la encontró {', '.join(motores)}" +
-                      (f"; parecido con tu imagen {similitud} %" if similitud is not None else "; no se pudo descargar su miniatura") + ".")
-        if d.get("visto"):
-            lineas.append(f"Publicada al menos desde el {str(d['visto'])[:10]} (primera vez que la vio TinEye).")
-        pistas, ents = [], [entidad("web", p["url"], sitio=sitio)]
-        rels = [relacion(id_img, f"web:{p['url']}", "aparece_en", motores=motores, visto=d.get("visto"),
-                         parecido=similitud, categoria=cat)]
-        a = alias_de(p["url"])
-        if a:
-            pistas.append({"tipo": "alias", "valor": a[0], "motivo": f"Cuenta de {a[1]} donde aparece la imagen"})
-            ents.append(entidad("cuenta", f"{a[1]}/{a[0]}", red=a[1], alias=a[0]))
-            rels.append(relacion(f"cuenta:{a[1]}/{a[0]}", f"web:{p['url']}", "publica"))
-        items.append(item("coincidencia", f"{etiqueta} en {sitio}", "\n".join(lineas), url=p["url"],
-                          fuentes=[p["url"]] + ([d["imagen"]] if d.get("imagen") else []),
-                          publicado_por=sitio, confianza=conf, pistas=pistas,
-                          datos={"categoria": cat, "similitud": similitud, "distancia": dist, "motores": motores,
-                                 "sitio": sitio, "titulo_pagina": d.get("titulo"), "visto": d.get("visto"),
-                                 "imagen": d.get("imagen"), "medidas": d.get("medidas"),
-                                 "miniatura_url": d.get("miniatura"), "miniatura_b64": b64,
-                                 "entidades": ents, "relaciones": rels}))
+        cat, similitud, dist, b64, huella = (comparar(minis[d["miniatura"]], ph_propio, dh_propio)
+                                             if minis.get(d.get("miniatura")) else ("sin_miniatura", None, None, None, None))
+        pag = {"url": _limpiar_url(p["url"]), "sitio": d.get("sitio") or urlparse(p["url"]).netloc.removeprefix("www."),
+               "titulo": d.get("titulo"), "texto": d.get("texto"), "visto": d.get("visto"),
+               "motores": list(dict.fromkeys(p["motores"])), "imagen": d.get("imagen")}
+        g = next((g for g in grupos if (huella and _misma_imagen(g["huella"], huella))
+                  or (d.get("imagen") and d.get("imagen") == g.get("imagen"))), None)
+        if g is None:
+            g = {"huella": huella, "imagen": d.get("imagen"), "cat": cat, "similitud": similitud, "dist": dist,
+                 "b64": b64, "medidas": d.get("medidas"), "miniatura": d.get("miniatura"), "conf": p["conf"],
+                 "paginas": []}
+            grupos.append(g)
+        g["paginas"].append(pag)
+        g["conf"] = max(g["conf"], p["conf"])
+
+    for g in grupos:
+        paginas_g = g["paginas"]
+        motores = list(dict.fromkeys(m for x in paginas_g for m in x["motores"]))
+        sitios = list(dict.fromkeys(x["sitio"] for x in paginas_g))
+        etiqueta, conf = CATEGORIAS[g["cat"]]
+        conf = min(95, (conf or g["conf"]) + 5 * (len(motores) - 1))
+        vistos = sorted(str(x["visto"])[:10] for x in paginas_g if x.get("visto"))
+        principal = next((x for x in paginas_g if "TinEye" in x["motores"]), paginas_g[0])
+        donde = sitios[0] if len(sitios) == 1 else f"{len(sitios)} webs"
+        titulo = f"{etiqueta} · en {donde}" + (f" ({len(paginas_g)} páginas)" if len(paginas_g) > 1 else "")
+        lineas = [f"Por qué sale: la encontró {', '.join(motores)}" +
+                  (f"; se parece a tu imagen un {g['similitud']} %" if g["similitud"] is not None
+                   else "; no se pudo descargar la imagen encontrada para compararla") + "."]
+        if vistos:
+            lineas.append(f"Publicada al menos desde el {vistos[0]} (primera vez que la vio TinEye).")
+        lineas.append(f"Aparece en {len(paginas_g)} página(s):")
+        for x in paginas_g[:12]:
+            lineas.append(f"· {x['sitio']}" + (f" — {x['titulo'][:120]}" if x.get("titulo") else ""))
+        if len(paginas_g) > 12:
+            lineas.append(f"· … y {len(paginas_g) - 12} más")
+        pistas, ents, rels = [], [], []
+        for x in paginas_g:
+            ents.append(entidad("web", x["url"], sitio=x["sitio"]))
+            rels.append(relacion(id_img, f"web:{x['url']}", "aparece_en", motores=x["motores"], visto=x.get("visto"),
+                                 parecido=g["similitud"], categoria=g["cat"]))
+            a = alias_de(x["url"])
+            if a and a[0].lower() not in {pp["valor"].lower() for pp in pistas}:
+                pistas.append({"tipo": "alias", "valor": a[0], "motivo": f"Cuenta de {a[1]} donde aparece la imagen"})
+                ents.append(entidad("cuenta", f"{a[1]}/{a[0]}", red=a[1], alias=a[0]))
+                rels.append(relacion(f"cuenta:{a[1]}/{a[0]}", f"web:{x['url']}", "publica"))
+        items.append(item("coincidencia", titulo, "\n".join(lineas), url=principal["url"],
+                          fuentes=[x["url"] for x in paginas_g] + ([g["imagen"]] if g.get("imagen") else []),
+                          publicado_por=", ".join(sitios[:3]) + (" …" if len(sitios) > 3 else ""),
+                          confianza=conf, pistas=pistas,
+                          datos={"categoria": g["cat"], "similitud": g["similitud"], "distancia": g["dist"],
+                                 "motores": motores, "sitio": sitios[0], "sitios": sitios, "paginas": paginas_g,
+                                 "visto": vistos[0] if vistos else None, "imagen": g.get("imagen"),
+                                 "medidas": g.get("medidas"), "miniatura_url": g.get("miniatura"),
+                                 "miniatura_b64": g["b64"], "entidades": ents, "relaciones": rels}))
     orden = {"misma": 0, "editada": 1, "sin_miniatura": 2, "parecida": 3}
     items.sort(key=lambda x: (orden.get(x["datos"].get("categoria"), 4), -(x["datos"].get("similitud") or 0)))
     avisos.append("La imagen se envió a Yandex, Bing y TinEye para esta búsqueda.")
