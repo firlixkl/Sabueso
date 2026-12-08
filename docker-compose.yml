@@ -120,6 +120,12 @@ services:
     build: { context: ./tools, dockerfile: dominio/Dockerfile }
     image: sabueso/dominio:latest
 
+  # Correos y empleados de un dominio (theHarvester, buscador local, Hunter.io) y patrón de los correos
+  correos:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: correos/Dockerfile }
+    image: sabueso/correos:latest
+
   # Capturas de las páginas de cada ficha (Chromium sin interfaz): evidencia con fecha y SHA-256.
   captura:
     <<: *herramienta

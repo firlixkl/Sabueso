@@ -99,6 +99,12 @@ DOMINIO = {
 for _f, (_n, _d, _t) in DOMINIO.items():
     HERRAMIENTAS[f"dominio_{_f}"] = {"nombre": _n, "tipos": ["dominio"], "timeout": _t, "descripcion": _d,
                                      "imagen": "sabueso/dominio:latest", "fijo": {"SABUESO_FUENTE": _f}}
+# Correos y empleados de un dominio: theHarvester, buscador local, LinkedIn y Hunter.io (si hay clave).
+HERRAMIENTAS["dominio_correos"] = {
+    "nombre": "Correos y empleados", "tipos": ["dominio"], "timeout": 700, "imagen": "sabueso/correos:latest",
+    "red": RED_BUSCADOR, "entorno": ["H8_HUNTERIO"],
+    "descripcion": "Correos publicados del dominio (theHarvester, buscadores y Hunter.io si tienes clave), empleados "
+                   "con perfil de LinkedIn y el patrón de los correos, con el correo probable de cada empleado."}
 for _k, _h in HERRAMIENTAS.items():
     _h.setdefault("imagen", f"sabueso/{_k}:latest")
 HERRAMIENTAS["maigret"]["entorno"] = ["MAIGRET_TOP_SITES"]
