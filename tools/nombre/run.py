@@ -214,7 +214,12 @@ def admitido(url, dominio):
 
 
 # ---------- búsqueda ----------
-avisos, resultados, caidos = [], {}, set()
+avisos, resultados, caidos, rotos = [], {}, set(), {}
+
+
+def url_real(u):
+    p = urllib.parse.urlparse(u)
+    return p.scheme in ("http", "https") and "." in p.netloc
 qs = consultas()
 for q in qs:
     for intento in range(2):
@@ -222,6 +227,13 @@ for q in qs:
             r = searxng(q)
             for x in r.get("results", []):
                 u = x.get("url")
+                if u and not url_real(u):
+                    # Algunos buscadores devuelven enlaces internos cifrados (p. ej. «/go/v1/…») que no
+                    # llevan a ningún sitio fuera de ellos: se descartan y se anota quién los dio.
+                    for m in x.get("engines") or [x.get("engine")]:
+                        rotos[m or "?"] = rotos.get(m or "?", 0) + 1
+                    log(f"Enlace no válido de {x.get('engines') or x.get('engine')}: {u[:120]}")
+                    continue
                 if u and u not in resultados:
                     resultados[u] = {**x, "consulta": q}
             caidos |= {e[0] for e in r.get("unresponsive_engines", []) if e}
@@ -299,6 +311,9 @@ if descartados:
 avisos.insert(0, resumen + ".")
 if fuera:
     avisos.append(f"{fuera} resultados se dejan a las otras fuentes elegidas, para no repetir fichas.")
+if rotos:
+    avisos.append(f"Se descartaron {sum(rotos.values())} enlaces que no llevan a ninguna web (enlaces internos de "
+                  + ", ".join(sorted(rotos)) + ").")
 if caidos:
     avisos.append("Buscadores que no respondieron esta vez: " + ", ".join(sorted(caidos)) + ".")
 if not resultados:
