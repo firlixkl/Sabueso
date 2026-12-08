@@ -387,7 +387,32 @@ def metadatos(ruta, extra):
                           "Si consigues el archivo original (por correo, en una nube o «como documento» en WhatsApp), puede tenerlos.",
                           confianza=60, datos={"entidades": [], "relaciones": []}))
     avisos.append(f"Analizada sin conexión a Internet. SHA-256 comprobado: {sha}.")
-    emitir(HERRAMIENTA["metadatos"], items, avisos)
+    emitir(HERRAMIENTA["metadatos"], [ficha_tecnica(nombre, items)], avisos)
+
+
+SECCIONES = [("Huella de la imagen", "huella"), ("Hecha con", "camara"), ("Fecha de la foto", "fecha"),
+             ("Ubicación GPS", "gps"), ("Autor", "autor"), ("Texto guardado", "texto"), ("Señales de edición", "edicion"),
+             ("Programa", "edicion"), ("Nombre de archivo", "archivo"), ("La imagen no conserva", "sin_metadatos")]
+
+
+def ficha_tecnica(nombre, items):
+    """Junta todo lo leído en UNA ficha técnica: son datos del archivo, no hallazgos que validar o descartar."""
+    secciones, pistas, ents, rels, datos = [], [], [], [], {}
+    for it in items:
+        d = dict(it["datos"])
+        clave = next((k for pref, k in SECCIONES if it["titulo"].startswith(pref)), "otro")
+        ents += d.pop("entidades", []) or []
+        rels += d.pop("relaciones", []) or []
+        for k, v in d.items():
+            if v not in (None, "", [], {}):
+                datos.setdefault(k, v)
+        pistas += it["pistas"]
+        secciones.append({"clave": clave, "titulo": it["titulo"], "texto": it["detalle"],
+                          "url": it["url"], "fuentes": it["fuentes"]})
+    detalle = "\n\n".join(f"■ {x['titulo']}\n{x['texto']}" for x in secciones)
+    return item("tecnica", f"Ficha técnica de «{nombre}»", detalle, confianza=95, pistas=pistas,
+                datos={**datos, "secciones": secciones, "entidades": ents, "relaciones": rels,
+                       "sin_metadatos": any(x["clave"] == "sin_metadatos" for x in secciones)})
 
 
 # ---------- búsqueda inversa ----------
@@ -469,10 +494,60 @@ async def _inversa(ruta):
     return salida
 
 
+CATEGORIAS = {
+    "misma": ("Misma foto", 90),
+    "editada": ("Misma foto, recortada o editada", 75),
+    "parecida": ("Solo parecida", 30),
+    "sin_miniatura": ("Sin miniatura para comparar", None),
+}
+
+
+async def _miniaturas(urls):
+    """Descarga las miniaturas encontradas (como máximo 2 MB cada una). {url: bytes}"""
+    import httpx
+    sem = asyncio.Semaphore(6)
+
+    async def una(cliente, u):
+        async with sem:
+            try:
+                r = await cliente.get(u, timeout=15)
+                if r.status_code == 200 and len(r.content) < 2_000_000:
+                    return u, r.content
+            except Exception as e:  # noqa: BLE001
+                log(f"miniatura {u[:80]}: {type(e).__name__}")
+            return u, None
+
+    async with httpx.AsyncClient(follow_redirects=True, headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"}) as c:
+        return dict(await asyncio.gather(*(una(c, u) for u in urls)))
+
+
+def comparar(contenido, ph_propio, dh_propio):
+    """(categoría, similitud %, distancia, miniatura JPEG en base64) de una miniatura encontrada."""
+    import base64
+    try:
+        img = _abrir(contenido)
+        dist = min(distancia(phash(img), ph_propio), distancia(dhash(img), dh_propio))
+        img.thumbnail((320, 320))
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, "JPEG", quality=82)
+        b64 = base64.b64encode(buf.getvalue()).decode()
+    except Exception:  # noqa: BLE001
+        return "sin_miniatura", None, None, None
+    cat = "misma" if dist <= 8 else "editada" if dist <= 20 else "parecida"
+    # 0 bits distintos = 100 %; dos fotos sin relación suelen estar en torno a 32 bits (≈ 30 %)
+    return cat, max(0, round(100 * (1 - (min(dist, 40) / 40) ** 1.5))), dist, b64
+
+
 def inversa(ruta, extra):
     with open(ruta, "rb") as f:
         sha = hashlib.sha256(f.read()).hexdigest()
     id_img = f"imagen:{sha}"
+    try:
+        propia = _abrir(ruta)
+        ph_propio, dh_propio = phash(propia), dhash(propia)
+    except Exception:  # noqa: BLE001
+        ph_propio = dh_propio = None
     resultados = asyncio.run(_inversa(ruta))
     avisos, items, paginas = [], [], {}
     for motor, r in resultados.items():
@@ -512,33 +587,43 @@ def inversa(ruta, extra):
         return emitir(HERRAMIENTA["inversa"], [], avisos,
                       error="Ningún buscador respondió (Yandex, Bing y TinEye). Prueba con las búsquedas preparadas, a mano.")
 
+    minis = asyncio.run(_miniaturas([p["datos"]["miniatura"] for p in paginas.values()
+                                     if (p["datos"].get("miniatura") or "").startswith("http")])) if ph_propio else {}
     for p in paginas.values():
         d = p["datos"]
-        motores = p["motores"]
+        motores = list(dict.fromkeys(p["motores"]))
         sitio = d.get("sitio") or urlparse(p["url"]).netloc.removeprefix("www.")
-        conf = min(95, p["conf"] + 10 * (len(set(motores)) - 1))
-        lineas = [("Copia exacta o casi exacta" if "TinEye" in motores else "Imagen igual o muy parecida") +
-                  f" encontrada por {', '.join(motores)}."]
+        cat, similitud, dist, b64 = (comparar(minis[d["miniatura"]], ph_propio, dh_propio)
+                                     if minis.get(d.get("miniatura")) else ("sin_miniatura", None, None, None))
+        etiqueta, conf = CATEGORIAS[cat]
+        conf = min(95, (conf or p["conf"]) + 5 * (len(motores) - 1))
+        lineas = []
+        if d.get("titulo"):
+            lineas.append(f"Página: {d['titulo']}")
         if d.get("texto"):
-            lineas.append(d["texto"][:500])
+            lineas.append(d["texto"][:300])
+        lineas.append(f"Por qué: la encontró {', '.join(motores)}" +
+                      (f"; parecido con tu imagen {similitud} %" if similitud is not None else "; no se pudo descargar su miniatura") + ".")
         if d.get("visto"):
-            lineas.append(f"TinEye la vio aquí por primera vez el {str(d['visto'])[:10]}.")
-        if d.get("medidas"):
-            lineas.append(f"Tamaño de la copia: {d['medidas']} px.")
-        if d.get("imagen"):
-            lineas.append(f"Imagen: {d['imagen']}")
+            lineas.append(f"Publicada al menos desde el {str(d['visto'])[:10]} (primera vez que la vio TinEye).")
         pistas, ents = [], [entidad("web", p["url"], sitio=sitio)]
-        rels = [relacion(id_img, f"web:{p['url']}", "aparece_en", motores=motores, visto=d.get("visto"))]
+        rels = [relacion(id_img, f"web:{p['url']}", "aparece_en", motores=motores, visto=d.get("visto"),
+                         parecido=similitud, categoria=cat)]
         a = alias_de(p["url"])
         if a:
             pistas.append({"tipo": "alias", "valor": a[0], "motivo": f"Cuenta de {a[1]} donde aparece la imagen"})
             ents.append(entidad("cuenta", f"{a[1]}/{a[0]}", red=a[1], alias=a[0]))
             rels.append(relacion(f"cuenta:{a[1]}/{a[0]}", f"web:{p['url']}", "publica"))
-        items.append(item("pagina", d.get("titulo") or sitio, "\n".join(lineas), url=p["url"],
+        items.append(item("coincidencia", f"{etiqueta} en {sitio}", "\n".join(lineas), url=p["url"],
                           fuentes=[p["url"]] + ([d["imagen"]] if d.get("imagen") else []),
                           publicado_por=sitio, confianza=conf, pistas=pistas,
-                          datos={"motores": motores, "sitio": sitio, "miniatura": d.get("miniatura"),
-                                 "visto": d.get("visto"), "entidades": ents, "relaciones": rels}))
+                          datos={"categoria": cat, "similitud": similitud, "distancia": dist, "motores": motores,
+                                 "sitio": sitio, "titulo_pagina": d.get("titulo"), "visto": d.get("visto"),
+                                 "imagen": d.get("imagen"), "medidas": d.get("medidas"),
+                                 "miniatura_url": d.get("miniatura"), "miniatura_b64": b64,
+                                 "entidades": ents, "relaciones": rels}))
+    orden = {"misma": 0, "editada": 1, "sin_miniatura": 2, "parecida": 3}
+    items.sort(key=lambda x: (orden.get(x["datos"].get("categoria"), 4), -(x["datos"].get("similitud") or 0)))
     avisos.append("La imagen se envió a Yandex, Bing y TinEye para esta búsqueda.")
     emitir(HERRAMIENTA["inversa"], items, avisos)
 

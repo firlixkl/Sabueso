@@ -145,6 +145,47 @@ def borrar_si_no_se_usa(b):
         _sobrescribir(p)
 
 
+def _dir_coincidencias(caso_id, ejecucion_id):
+    return BASE / str(int(caso_id)) / "coincidencias" / str(int(ejecucion_id))
+
+
+def sacar_miniatura(datos, caso_id, ejecucion_id, n):
+    """Guarda en disco la miniatura que trae una coincidencia (base64) y deja en la ficha su ruta y su SHA-256."""
+    b64 = datos.pop("miniatura_b64", None) if isinstance(datos, dict) else None
+    if not b64:
+        return datos
+    try:
+        contenido = base64.b64decode(b64)
+    except ValueError:
+        return datos
+    if formato(contenido)[0] != "jpg":
+        return datos
+    d = _dir_coincidencias(caso_id, ejecucion_id)
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{int(n)}.jpg"
+    p.write_bytes(contenido)
+    os.chmod(p, 0o600)
+    datos["miniatura"] = str(p.relative_to(BASE))
+    datos["miniatura_sha256"] = hashlib.sha256(contenido).hexdigest()
+    return datos
+
+
+def ruta_miniatura(relativa):
+    base = BASE.resolve()
+    p = (BASE / (relativa or "")).resolve()
+    return p if relativa and str(p).startswith(str(base) + os.sep) and p.is_file() else None
+
+
+def miniatura_uri(relativa):
+    p = ruta_miniatura(relativa)
+    return "data:image/jpeg;base64," + base64.b64encode(p.read_bytes()).decode() if p else None
+
+
+def borrar_coincidencias(caso_id, ejecuciones):
+    for eid in ejecuciones:
+        borrar_carpeta(_dir_coincidencias(caso_id, eid))
+
+
 def limpiar_huerfanas():
     """Borra las imágenes que ya no usa ninguna búsqueda (p. ej. si Sabueso se cerró a medias)."""
     if not BASE.exists():
@@ -154,6 +195,10 @@ def limpiar_huerfanas():
         # las de menos de un minuto pueden ser de una subida que aún no ha creado su búsqueda
         if p.is_file() and (p.parent.name, p.stem) not in usadas and time.time() - p.stat().st_mtime > 60:
             _sobrescribir(p)
+    vivas = {str(e["id"]) for e in db.todas("SELECT id FROM ejecuciones")}
+    for d in BASE.glob("*/coincidencias/*"):
+        if d.is_dir() and d.name not in vivas and time.time() - d.stat().st_mtime > 60:
+            borrar_carpeta(d)
     for c in BASE.iterdir():
         if c.is_dir() and not any(c.iterdir()):
             c.rmdir()

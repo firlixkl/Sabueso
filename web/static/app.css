@@ -304,9 +304,36 @@ dialog input[type=text] { width: 100%; height: 36px; border: none; border-bottom
   border: 1px solid var(--rule); font-size: 11px; text-align: center; overflow: hidden; }
 .vista-imagen img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .aviso-herr { font-size: 11px; color: var(--ko); }
-.panel-imagen { display: flex; gap: 14px; align-items: flex-start; margin: 10px 0; font-size: 13px; }
-.panel-imagen img { max-width: 180px; max-height: 180px; border: 1px solid var(--muted); }
-.panel-imagen dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
-.panel-imagen dt { color: var(--muted); }
-.panel-imagen dd { margin: 0; word-break: break-all; }
-.panel-imagen .hash { font-family: "Courier Prime", monospace; font-size: 12px; }
+/* Ficha técnica: la foto a la izquierda y sus datos a la derecha (no son fichas: no se validan) */
+.tecnica { display: grid; grid-template-columns: minmax(220px, 340px) 1fr; gap: 18px; margin: 12px 0;
+  padding: 14px; border: 1.5px solid var(--muted); background: var(--rule); font-size: 13px; }
+@media (max-width: 900px) { .tecnica { grid-template-columns: 1fr; } }
+.tec-foto img { width: 100%; max-height: 340px; object-fit: contain; border: 1px solid var(--muted); background: #fff; }
+.tec-foto dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 8px 0; }
+.tec-foto dt { color: var(--muted); }
+.tec-foto dd { margin: 0; word-break: break-all; }
+.hash { font-family: "Courier Prime", monospace; font-size: 12px; }
+.tec-datos { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-content: start; }
+.tec-bloque { border-left: 3px solid var(--sepia); padding: 2px 0 4px 10px; }
+.tec-bloque.alerta { border-color: var(--ko); grid-column: 1 / -1; }
+.tec-bloque.alerta .tec-tit { color: var(--ko); }
+.tec-bloque.aviso, .tec-bloque.vinculo, .tec-bloque.ancho { grid-column: 1 / -1; }
+.tec-bloque.vinculo { border-color: var(--ok); }
+.tec-bloque ul { margin: 2px 0; padding-left: 18px; }
+.tec-tit { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+.tec-texto { white-space: pre-line; }
+.tec-mapa { width: 100%; height: 170px; border: 1px solid var(--muted); }
+
+/* Coincidencias: tu imagen y la encontrada, lado a lado */
+.comparacion { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; margin: 6px 0 8px; }
+.comparacion figure { margin: 0; text-align: center; }
+.comparacion img { width: 100%; height: 140px; object-fit: contain; border: 1px solid var(--muted); background: #fff; }
+.comparacion figcaption { font-size: 11px; color: var(--muted); }
+.parecido { display: flex; flex-direction: column; align-items: center; font-size: 11px; text-align: center; max-width: 90px; }
+.parecido span { font-size: 18px; font-weight: bold; }
+.parecido.misma { color: var(--ok); }
+.parecido.editada { color: var(--sepia); }
+.parecido.parecida, .parecido.sin_miniatura { color: var(--muted); }
+details.parecidas { margin-top: 10px; }
+details.parecidas > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.sin-inversa { margin-top: 8px; }

@@ -202,11 +202,17 @@ async function abrirCaso(id) {
     irA("#/");
     return;
   }
-  estado.hallazgos = await api("GET", `/api/casos/${id}/hallazgos`);
+  ponerHallazgos(await api("GET", `/api/casos/${id}/hallazgos`));
   estado.relacionados = await api("GET", `/api/casos/${id}/relacionados`);
   if (!estado.abiertos.size && estado.caso.busquedas[0]) estado.abiertos.add(estado.caso.busquedas[0].id);
   pintarCaso();
   programarSondeo();
+}
+
+// La ficha técnica de una imagen no es un hallazgo (no se valida ni se descarta): va aparte.
+function ponerHallazgos(hs) {
+  estado.tecnicas = Object.fromEntries(hs.filter((x) => x.tipo === "tecnica").map((x) => [x.busqueda_id, x]));
+  estado.hallazgos = hs.filter((x) => x.tipo !== "tecnica");
 }
 
 function programarSondeo() {
@@ -220,7 +226,7 @@ function programarSondeo() {
         api("GET", `/api/casos/${id}/relacionados`)]);
       if (!estado.caso || estado.caso.id !== id) return;
       estado.caso = c;
-      estado.hallazgos = hs;
+      ponerHallazgos(hs);
       estado.relacionados = rel;
       pintarLateral();
       pintarResultados();
@@ -464,7 +470,7 @@ async function refrescar() {
   const [c, hs, rel] = await Promise.all([api("GET", `/api/casos/${id}`), api("GET", `/api/casos/${id}/hallazgos`),
     api("GET", `/api/casos/${id}/relacionados`)]);
   estado.caso = c;
-  estado.hallazgos = hs;
+  ponerHallazgos(hs);
   estado.relacionados = rel;
   pintarLateral();
   pintarResultados();
@@ -541,7 +547,8 @@ function grupoBusqueda(b) {
     avisos.length ? plegable(`registro-${b.id}`, "registro-busqueda", false,
       h("summary", {}, `Registro de la búsqueda (${avisos.length} avisos): qué se buscó y qué se descartó`),
       h("ul", { class: "avisos" }, avisos)) : null,
-    fichas.length
+    b.tipo === "imagen" ? galeriaCoincidencias(b, fichas)
+    : fichas.length
       ? h("div", { class: "fichas" }, fichas.map(ficha))
       : h("div", { class: "muted", style: "font-size:13px;margin-top:8px" },
           b.ejecuciones.some((e) => e.estado === "pendiente" || e.estado === "ejecutando")
@@ -557,7 +564,8 @@ function marcaResultado(e) {
   if (e.estado === "pendiente") return ["[en cola]", "en-curso"];
   const fallidas = ((e.cobertura || {}).fallidas || []).length;
   switch (e.resultado || (e.estado === "error" ? "no_consultado" : "")) {
-    case "encontrado": return [`[${e.n_hallazgos} fichas${fallidas ? ` · ${fallidas} fuentes sin consultar` : ""}]`, fallidas ? "parcial" : "ok"];
+    case "encontrado": if (e.herramienta === "imagen_metadatos") return ["[ficha técnica]", "ok"];
+      return [`[${e.n_hallazgos} fichas${fallidas ? ` · ${fallidas} fuentes sin consultar` : ""}]`, fallidas ? "parcial" : "ok"];
     case "no_encontrado": return ["[no encontrado]", "vacio"];
     case "incompleto": return [`[no encontrado · ${fallidas} fuentes sin consultar]`, "parcial"];
     case "no_consultado": return ["[no se pudo consultar]", "err"];
@@ -598,16 +606,101 @@ function contextoNombre(b) {
 function panelImagen(b) {
   if (b.tipo !== "imagen") return null;
   const x = b.extra || {};
+  const t = (estado.tecnicas || {})[b.id];
+  const d = (t && t.datos) || {};
   const ve = b.imagen_url && ["jpg", "png", "gif", "webp", "avif", "bmp"].includes(x.ext);
-  return h("div", { class: "panel-imagen" },
-    ve ? h("a", { href: b.imagen_url, target: "_blank", rel: "noopener" }, h("img", { src: b.imagen_url, alt: x.nombre || "imagen", loading: "lazy" })) : null,
-    h("dl", {},
-      h("dt", {}, "Archivo"), h("dd", {}, `${x.nombre || "?"} · ${(x.ext || "").toUpperCase()} · ${((x.bytes || 0) / 1024).toFixed(0)} KB`),
-      h("dt", {}, "SHA-256"), h("dd", { class: "hash" }, b.valor),
-      h("dt", {}, "Recibida"), h("dd", {}, `${fecha(x.recibida)} · ${x.origen === "url" ? "descargada de la URL" : "archivo subido"}`),
-      x.url ? [h("dt", {}, "URL"), h("dd", {}, enlaceSeguro(x.url) ? h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, x.url) : x.url)] : null,
-      b.imagen_url ? [h("dt", {}, ""), h("dd", {}, h("a", { href: `${b.imagen_url}?descargar=1` }, "Descargar el original"),
-        h("span", { class: "muted" }, " · para arrastrarlo a las búsquedas preparadas"))] : null));
+  const secs = Object.fromEntries((d.secciones || []).map((sc) => [sc.clave, sc]));
+  const bloque = (titulo, contenido, cls) => (contenido ? h("div", { class: `tec-bloque ${cls || ""}` },
+    h("div", { class: "tec-tit" }, titulo), contenido) : null);
+  const texto = (sc) => (sc ? h("div", { class: "tec-texto" }, sc.texto) : null);
+  const mapa = d.lat !== undefined && d.lat !== null
+    ? h("div", {},
+        h("iframe", { class: "tec-mapa", title: "Mapa de la ubicación GPS", loading: "lazy", referrerpolicy: "no-referrer",
+          src: `https://www.openstreetmap.org/export/embed.html?bbox=${d.lon - 0.004},${d.lat - 0.0025},${d.lon + 0.004},${d.lat + 0.0025}&layer=mapnik&marker=${d.lat},${d.lon}` }),
+        h("div", { class: "tec-texto" }, secs.gps ? secs.gps.texto : `${d.lat}, ${d.lon}`),
+        h("a", { href: `https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lon}#map=18/${d.lat}/${d.lon}`, target: "_blank", rel: "noopener noreferrer" }, "Abrir el mapa grande ↗"))
+    : null;
+  const pistas = ((t && t.pistas) || []).map((p) => h("span", { class: "rel-valor" },
+    h("b", {}, p.valor), h("span", { class: "muted" }, ` · ${p.motivo || TIPOS[p.tipo]}`),
+    h("button", { class: "seguir", type: "button", disabled: p.ya_buscado, onclick: () => seguirPista(t, p) },
+      p.ya_buscado ? "YA BUSCADO" : p.tipo === "nombre" ? "BUSCAR POR NOMBRE" : "SEGUIR")));
+  const enCurso = b.ejecuciones.some((e) => e.herramienta === "imagen_metadatos" && (e.estado === "pendiente" || e.estado === "ejecutando"));
+  const senales = d.senales || [];
+  const derecha = t
+    ? [
+        d.sin_metadatos ? bloque("Sin metadatos", texto(secs.sin_metadatos), "aviso") : null,
+        senales.length ? bloque("⚠ Señales de edición", h("ul", {}, senales.map((s2) => h("li", {}, s2))), "alerta") : null,
+        bloque("Cámara", texto(secs.camara)),
+        bloque("Fecha", texto(secs.fecha)),
+        bloque("Ubicación GPS", mapa),
+        bloque("Autor", texto(secs.autor)),
+        bloque("Texto guardado en la imagen", texto(secs.texto)),
+        !senales.length && secs.edicion ? bloque("Programa", texto(secs.edicion)) : null,
+        bloque("Nombre del archivo", texto(secs.archivo)),
+        pistas.length ? bloque("Personas y datos para seguir", h("div", { class: "rel-valores" }, pistas), "ancho") : null,
+      ]
+    : [h("div", { class: "muted" }, enCurso ? "Leyendo los metadatos…" : "Sin ficha técnica: no se lanzaron los metadatos o fallaron (mira «ver por qué»).")];
+  const vinculos = (b.vinculos || []).map((v) => h("li", {}, `Con «${v.nombre}»: ${v.motivos.join("; ")}.`));
+  return h("div", { class: "tecnica" },
+    h("div", { class: "tec-foto" },
+      ve ? h("a", { href: b.imagen_url, target: "_blank", rel: "noopener" }, h("img", { src: b.imagen_url, alt: x.nombre || "imagen" }))
+         : h("div", { class: "muted" }, `Sin vista previa (${(x.ext || "").toUpperCase()})`),
+      h("dl", {},
+        h("dt", {}, "Archivo"), h("dd", {}, `${x.nombre || "?"} · ${(x.ext || "").toUpperCase()}` + (d.ancho ? ` · ${d.ancho}×${d.alto} px` : "") + ` · ${((x.bytes || 0) / 1024).toFixed(0)} KB`),
+        h("dt", {}, "SHA-256"), h("dd", { class: "hash" }, b.valor),
+        d.phash ? [h("dt", {}, "Hash perceptual"), h("dd", { class: "hash", title: "Reconoce la misma foto aunque esté recortada o recomprimida" }, `${d.phash} · ${d.dhash}`)] : null,
+        h("dt", {}, "Recibida"), h("dd", {}, `${fecha(x.recibida)} · ${x.origen === "url" ? "descargada de la URL" : "archivo subido"}`),
+        x.url ? [h("dt", {}, "URL"), h("dd", {}, enlaceSeguro(x.url) ? h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, x.url) : x.url)] : null),
+      b.imagen_url ? h("a", { href: `${b.imagen_url}?descargar=1` }, "Descargar el original") : null),
+    h("div", { class: "tec-datos" },
+      vinculos.length ? bloque("Relación con otras imágenes del caso", h("ul", {}, vinculos), "vinculo") : null,
+      derecha));
+}
+
+// Coincidencias de la búsqueda inversa: la foto encontrada junto a la tuya, ordenadas por parecido.
+function galeriaCoincidencias(b, fichas) {
+  const inversa = b.ejecuciones.filter((e) => e.herramienta === "imagen_inversa");
+  const enCurso = inversa.some((e) => e.estado === "pendiente" || e.estado === "ejecutando");
+  const fuertes = fichas.filter((x) => ["misma", "editada", "sin_miniatura"].includes((x.datos || {}).categoria));
+  const debiles = fichas.filter((x) => !fuertes.includes(x));
+  const lanzar = async () => {
+    const ok = await confirmar("Búsqueda inversa",
+      "La imagen se enviará a Yandex, Bing y TinEye para buscar dónde está publicada. ¿Seguro?", { boton: "BUSCAR", peligro: false });
+    if (!ok) return;
+    try { await api("POST", `/api/busquedas/${b.id}/inversa`); await refrescar(); } catch (e) { alert(e.message); }
+  };
+  const cabecera = h("div", { class: "etiqueta", style: "margin-top:14px" }, "Dónde aparece esta imagen");
+  if (!inversa.length) {
+    return h("div", { class: "sin-inversa" }, cabecera,
+      h("p", { class: "muted" }, "No has lanzado la búsqueda inversa automática. Puedes hacerla a mano con las búsquedas preparadas, o lanzarla ahora."),
+      h("button", { class: "filtro activo", type: "button", onclick: lanzar }, "LANZAR BÚSQUEDA INVERSA (envía la imagen fuera)"));
+  }
+  if (!fichas.length) {
+    return h("div", {}, cabecera, h("div", { class: "muted", style: "font-size:13px" },
+      enCurso ? "Buscando la imagen en Yandex, Bing y TinEye…" : "Ninguna coincidencia con estos filtros. Mira arriba qué respondió cada buscador."),
+      !enCurso ? h("button", { class: "filtro", type: "button", onclick: lanzar }, "Repetir la búsqueda inversa") : null);
+  }
+  return h("div", {}, cabecera,
+    fuertes.length ? h("div", { class: "fichas" }, fuertes.map(ficha))
+      : h("div", { class: "muted", style: "font-size:13px" }, "Ninguna copia de esta foto: solo imágenes parecidas."),
+    debiles.length ? plegable(`parecidas-${b.id}`, "parecidas", false,
+      h("summary", {}, `Imágenes solo parecidas (${debiles.length}): probablemente no son la misma foto`),
+      h("div", { class: "fichas" }, debiles.map(ficha))) : null);
+}
+
+// Tu imagen y la encontrada, una al lado de la otra.
+function comparacion(x) {
+  const d = x.datos || {};
+  const b = estado.caso.busquedas.find((y) => y.id === x.busqueda_id) || {};
+  const ETIQ = { misma: "MISMA FOTO", editada: "RECORTADA O EDITADA", parecida: "SOLO PARECIDA", sin_miniatura: "SIN COMPARAR" };
+  const encontrada = d.miniatura
+    ? h("a", { href: `/api/hallazgos/${x.id}/miniatura`, target: "_blank", rel: "noopener" }, h("img", { src: `/api/hallazgos/${x.id}/miniatura`, alt: "Imagen encontrada", loading: "lazy" }))
+    : h("div", { class: "muted" }, "Sin miniatura");
+  return h("div", { class: "comparacion" },
+    h("figure", {}, b.imagen_url ? h("img", { src: b.imagen_url, alt: "Tu imagen", loading: "lazy" }) : h("div", { class: "muted" }, "—"), h("figcaption", {}, "Tu imagen")),
+    h("div", { class: `parecido ${d.categoria || ""}` }, h("b", {}, ETIQ[d.categoria] || ""),
+      d.similitud !== null && d.similitud !== undefined ? h("span", {}, `${d.similitud} %`) : null),
+    h("figure", {}, encontrada, h("figcaption", {}, d.medidas ? `Encontrada · ${d.medidas} px` : "Encontrada")));
 }
 
 function panelEnlaces(b) {
@@ -663,6 +756,7 @@ function ficha(x) {
       x.estado !== "pendiente" ? h("div", { class: `sello-grande ${x.estado}`, "aria-hidden": "true" }, x.estado === "valido" ? "VÁLIDO" : "DESCARTADO") : null,
       h("div", { class: "linea-meta" }, h("span", {}, `Ficha nº ${num(c, x.orden)}`),
         h("span", {}, "Confianza: ", h("b", {}, `${x.confianza_texto} (${x.confianza_final} %)`))),
+      x.tipo === "coincidencia" ? comparacion(x) : null,
       h("div", { class: "titulo" }, x.titulo),
       x.detalle ? h("div", { class: "detalle" }, x.detalle) : null,
       url ? h("div", { class: "fuente" }, "Fuente: ", h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url)) : null,

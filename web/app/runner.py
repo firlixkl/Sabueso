@@ -289,7 +289,10 @@ def _guardar(e, r, registro, salida_sha256=None):
                  "titulo": (it.get("titulo") or "")[:500], "detalle": (it.get("detalle") or "")[:4000],
                  "url": it.get("url"), "fuentes": it.get("fuentes") or [],
                  "publicado_por": it.get("publicado_por", ""), "confianza": int(it.get("confianza", 50)),
-                 "pistas": it.get("pistas") or [], "datos": it.get("datos") or {}, "creado": db.ahora()}
+                 "pistas": it.get("pistas") or [],
+                 # Las miniaturas de la búsqueda inversa se guardan como archivo, no dentro de la ficha.
+                 "datos": imagenes.sacar_miniatura(it.get("datos") or {}, e["caso_id"], e["id"], orden),
+                 "creado": db.ahora()}
             # Ida y vuelta por JSON: la huella se calcula sobre lo mismo que se lee luego de la base de datos.
             for k in ("fuentes", "pistas", "datos"):
                 f[k] = json.loads(json.dumps(f[k], ensure_ascii=False, default=str))
