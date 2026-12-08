@@ -3,7 +3,7 @@
  * los resultados son datos de terceros y nunca se interpretan como HTML. */
 "use strict";
 
-const TIPOS = { alias: "Alias", correo: "Correo", telefono: "Teléfono" };
+const TIPOS = { nombre: "Nombre", alias: "Alias", correo: "Correo", telefono: "Teléfono" };
 const RÓTULO = { alias: "ALIAS:", correo: "CORREO:", telefono: "TELÉFONO:" };
 const EJEMPLO = { alias: "pacoperez84", correo: "nombre@dominio.es", telefono: "+34 612 345 678" };
 
@@ -11,7 +11,8 @@ const estado = {
   herramientas: [],
   caso: null,
   hallazgos: [],
-  tipo: "alias",
+  tipo: "nombre",
+  rellenar: null, // datos para rellenar el formulario de nombre desde una pista
   filtro: "todos",
   filtroHerr: "",
   filtroBusqueda: null,
@@ -264,8 +265,50 @@ function pintarLateral() {
   );
 }
 
+// Campos de la búsqueda por nombre: [clave, rótulo, ejemplo, obligatorio]
+const CAMPOS_NOMBRE = [
+  ["nombre", "NOMBRE:", "José Luis", true], ["apellido1", "1.er APELLIDO:", "Pérez", true],
+  ["apellido2", "2.º APELLIDO:", "García (opcional)", false],
+];
+const CONTEXTO_NOMBRE = [
+  ["ciudad", "Ciudad o provincia", "Valencia"], ["empresa", "Empresa o centro de estudios", "Mercadona"],
+  ["profesion", "Profesión", "enfermera"], ["pais", "País", "España"],
+];
+
+function camposNombre() {
+  const r = estado.rellenar || {};
+  const entradas = {};
+  const campo = ([k, rot, ej, obl], grande) => {
+    const i = h("input", { type: "text", id: `n-${k}`, name: k, placeholder: ej, autocomplete: "off", spellcheck: "false",
+      maxlength: grande ? "60" : "80", required: obl, value: r[k] || (k === "pais" ? "España" : null) });
+    entradas[k] = i;
+    return i;
+  };
+  const principales = h("div", { class: "nombre-campos" }, CAMPOS_NOMBRE.map((c) =>
+    h("label", { class: "nombre-campo" }, h("span", { class: "rotulo" }, c[1]), campo(c, true))));
+  const contexto = h("div", { class: "nombre-contexto" }, CONTEXTO_NOMBRE.map((c) =>
+    h("label", {}, h("span", { class: "muted" }, c[1]), campo([c[0], c[1], c[2], false], false))));
+  const dim = h("input", { type: "checkbox", id: "n-diminutivos", checked: !!r.diminutivos });
+  entradas.diminutivos = dim;
+  return {
+    entradas,
+    nodo: h("div", {},
+      principales,
+      h("details", { class: "nombre-mas", open: CONTEXTO_NOMBRE.some(([k]) => k !== "pais" && r[k]) || null },
+        h("summary", {}, "Datos para afinar (opcionales): ciudad, empresa, profesión…"),
+        h("p", { class: "muted" }, "Sirven para separar a las personas que se llaman igual: si aparecen en la misma página que el nombre, la ficha sube de confianza."),
+        contexto),
+      h("label", { class: "nombre-dim" }, dim,
+        " Buscar también diminutivos (Paco por Francisco, Pepe por José…). Traen más resultados de otras personas.")),
+  };
+}
+
 function formularioConsulta() {
   const herrs = estado.herramientas.filter((x) => x.tipos.includes(estado.tipo));
+  const esNombre = estado.tipo === "nombre";
+  const nom = esNombre ? camposNombre() : null;
+  const origen = esNombre && estado.rellenar ? estado.rellenar.origen : null;
+  estado.rellenar = null;
   const entrada = h("input", { type: "text", id: "q", placeholder: EJEMPLO[estado.tipo], autocomplete: "off", spellcheck: "false" });
   const err = h("div", { class: "error-form", role: "alert" });
   const casillas = herrs.map((x) =>
@@ -278,17 +321,21 @@ function formularioConsulta() {
   const lanzar = async (ev) => {
     ev.preventDefault();
     const elegidas = casillas.map((l) => l.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
+    const cuerpo = { tipo: estado.tipo, valor: entrada.value, herramientas: elegidas };
+    if (esNombre) {
+      cuerpo.datos = Object.fromEntries(Object.entries(nom.entradas).map(([k, i]) => [k, i.type === "checkbox" ? i.checked : i.value]));
+      if (origen) cuerpo.origen_hallazgo_id = origen;
+    }
     try {
-      const b = await api("POST", `/api/casos/${estado.caso.id}/busquedas`,
-        { tipo: estado.tipo, valor: entrada.value, herramientas: elegidas });
+      const b = await api("POST", `/api/casos/${estado.caso.id}/busquedas`, cuerpo);
       entrada.value = "";
+      if (esNombre) for (const i of Object.values(nom.entradas)) if (i.type !== "checkbox" && i.name !== "pais") i.value = "";
       err.textContent = "";
       estado.abiertos.add(b.id);
       await refrescar();
     } catch (e) { err.textContent = e.message; }
   };
   const pestañas = [
-    h("button", { class: "pestana", type: "button", disabled: true, title: "Próximamente (SearXNG local)" }, "Nombre ", h("span", { class: "prox" }, "· pronto")),
     ...Object.keys(TIPOS).map((t) => h("button", {
       class: "pestana" + (t === estado.tipo ? " activa" : ""), type: "button", "aria-pressed": String(t === estado.tipo),
       onclick: () => { estado.tipo = t; const f = formularioConsulta(); $("#form-consulta").replaceWith(f); f.querySelector("input[type=text]").focus(); },
@@ -297,10 +344,17 @@ function formularioConsulta() {
   return h("form", { id: "form-consulta", onsubmit: lanzar },
     h("div", { class: "pestanas", role: "group", "aria-label": "Tipo de búsqueda" }, pestañas),
     h("div", { class: "consulta" },
-      h("div", { class: "consulta-fila" },
-        h("label", { for: "q", class: "rotulo" }, RÓTULO[estado.tipo]), entrada,
-        h("button", { class: "flecha", type: "submit" }, "BUSCAR")),
+      esNombre
+        ? h("div", {}, nom.nodo,
+            origen ? h("div", { class: "origen", style: "margin-top:8px" }, "↳ Se enlazará a la ficha de la que sale esta pista. Revisa que el nombre y los apellidos estén en su casilla.") : null,
+            h("div", { class: "consulta-fila", style: "justify-content:flex-end;margin-top:10px" },
+              h("button", { class: "flecha", type: "submit" }, "BUSCAR")))
+        : h("div", { class: "consulta-fila" },
+            h("label", { for: "q", class: "rotulo" }, RÓTULO[estado.tipo]), entrada,
+            h("button", { class: "flecha", type: "submit" }, "BUSCAR")),
       h("div", { class: "herramientas" }, casillas),
+      esNombre ? h("div", { class: "muted", style: "font-size:12px;margin-top:6px" },
+        "Usa el buscador local SearXNG. Además de las fichas, cada búsqueda trae enlaces preparados para abrir a mano (Google, LinkedIn con tu sesión, BOE…).") : null,
       err));
 }
 
@@ -367,10 +421,12 @@ function grupoBusqueda(b) {
   det.append(...[
     h("summary", {},
       h("span", { class: "gtitulo" }, `${TIPOS[b.tipo]}: ${b.valor}`),
+      contextoNombre(b) ? h("span", { class: "gmeta" }, contextoNombre(b)) : null,
       h("span", { class: "gmeta" }, `${b.n_hallazgos} fichas · ${fecha(b.creado)}`),
       b.origen ? h("span", { class: "origen" }, `↳ pista de la ficha nº ${num(estado.caso, b.origen.orden)}`) : null),
     h("div", { class: "estado-herr" }, estados),
     panelRelacionados(b),
+    panelEnlaces(b),
     errores.length || avisos.length ? h("ul", { class: "avisos" }, errores, avisos) : null,
     fichas.length
       ? h("div", { class: "fichas" }, fichas.map(ficha))
@@ -379,6 +435,23 @@ function grupoBusqueda(b) {
             ? "Las herramientas siguen trabajando…" : "Ninguna ficha con estos filtros."),
   ].filter(Boolean));
   return det;
+}
+
+function contextoNombre(b) {
+  const x = b.extra || {};
+  return b.tipo === "nombre" ? [x.ciudad, x.empresa, x.profesion].filter(Boolean).join(" · ") : "";
+}
+
+function panelEnlaces(b) {
+  const lista = (b.enlaces || []).filter((e) => enlaceSeguro(e.url));
+  if (!lista.length) return null;
+  return h("details", { class: "preparadas" },
+    h("summary", {}, `Búsquedas preparadas (${lista.length}): ábrelas a mano`),
+    h("div", { class: "muted", style: "font-size:12px;margin:4px 0 6px" },
+      "Sitios que no dejan buscar a los robots o que muestran más con tu sesión iniciada. Se abren en una pestaña nueva."),
+    h("ul", {}, lista.map((e) => h("li", {},
+      h("a", { href: e.url, target: "_blank", rel: "noopener noreferrer" }, `${e.nombre} ↗`),
+      h("span", { class: "muted" }, ` · ${e.nota}`)))));
 }
 
 function panelRelacionados(b) {
@@ -392,10 +465,8 @@ function panelRelacionados(b) {
           title: [...(e.motivos || []), `Fichas: ${e.fichas.map((o) => num(estado.caso, o)).join(", ")}`].join("\n") },
         h("b", {}, e.valor),
         h("span", { class: "muted" }, ` · ${e.herramientas.join(", ")}`),
-        t !== "nombre"
-          ? h("button", { class: "seguir", type: "button", disabled: e.ya_buscado,
-              onclick: () => seguirPista({ id: e.origen_id }, { tipo: t, valor: e.valor }) }, e.ya_buscado ? "YA BUSCADO" : "SEGUIR")
-          : null)))));
+        h("button", { class: "seguir", type: "button", disabled: e.ya_buscado,
+          onclick: () => seguirPista({ id: e.origen_id }, { tipo: t, valor: e.valor }) }, e.ya_buscado ? "YA BUSCADO" : "SEGUIR"))))));
   if (!filas.length) return null;
   return h("div", { class: "relacionados" },
     h("div", { class: "etiqueta" }, "Identidades relacionadas"),
@@ -462,7 +533,35 @@ async function marcar(x, nuevo) {
   } catch (e) { alert(e.message); }
 }
 
+function separarNombre(valor) {
+  // «José Luis Pérez García» → nombre «José Luis», apellidos «Pérez» y «García». Se puede corregir en el formulario.
+  const p = valor.trim().split(/\s+/);
+  if (p.length <= 2) return { nombre: p[0] || "", apellido1: p[1] || "", apellido2: "" };
+  // Agrupa partículas con su apellido: «de la Fuente», «del Río», «San Martín»
+  const part = new Set(["de", "del", "la", "las", "los", "y", "san", "santa"]);
+  const g = [];
+  let usadas = 0;
+  for (const w of [...p].reverse()) {
+    if (g.length && g.length <= 2 && part.has(w.toLowerCase()) && p.length - usadas > 1) g[g.length - 1].unshift(w);
+    else g.push([w]);
+    usadas++;
+  }
+  const gs = g.reverse().map((x) => x.join(" "));
+  if (gs.length === 2) return { nombre: gs[0], apellido1: gs[1], apellido2: "" };
+  return { nombre: gs.slice(0, -2).join(" "), apellido1: gs[gs.length - 2], apellido2: gs[gs.length - 1] };
+}
+
 async function seguirPista(x, p) {
+  if (p.tipo === "nombre") {
+    // El nombre se revisa antes de buscar: hay que confirmar qué es nombre y qué apellidos.
+    estado.tipo = "nombre";
+    estado.rellenar = { ...separarNombre(p.valor), origen: x.id };
+    const f = formularioConsulta();
+    $("#form-consulta").replaceWith(f);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    f.querySelector("#n-nombre").focus();
+    return;
+  }
   const herrs = estado.herramientas.filter((t) => t.tipos.includes(p.tipo) && t.disponible).map((t) => t.nombre);
   const ok = await confirmar("Seguir esta pista",
     `Se buscará ${TIPOS[p.tipo].toLowerCase()} «${p.valor}» con ${herrs.join(", ") || "ninguna herramienta disponible"}. ` +

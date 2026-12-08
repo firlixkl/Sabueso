@@ -1,14 +1,17 @@
 """Validación de entradas, pistas sugeridas y nivel de confianza."""
 import re
+import unicodedata
 from collections import defaultdict
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
-TIPOS = {"alias": "Alias", "correo": "Correo", "telefono": "Teléfono"}
+TIPOS = {"nombre": "Nombre", "alias": "Alias", "correo": "Correo", "telefono": "Teléfono"}
 
 _VALIDOS = {
     "alias": re.compile(r"^[A-Za-z0-9._\-]{1,64}$"),
     "correo": re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$"),
     "telefono": re.compile(r"^\+?[0-9][0-9 ()\-.]{5,22}$"),
+    # Letras (con tildes), espacios, guion, apóstrofo y punto: «María José», «O'Neill», «de la Fuente»
+    "nombre": re.compile(r"^[^\W\d_]+(?:[ '’.\-]+[^\W\d_]+)*\.?$"),
 }
 EMAIL = re.compile(r"(?<![\w*])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(?![\w*])")
 # Correos de sistema que aparecen en perfiles pero no pertenecen a nadie.
@@ -25,6 +28,8 @@ def normalizar(tipo, valor):
         valor = valor.lower()
     elif tipo == "telefono":
         valor = re.sub(r"[ ()\-.]", "", valor)
+    elif tipo == "nombre":
+        valor = " ".join(valor.split())
     return valor
 
 
@@ -34,8 +39,63 @@ def validar(tipo, valor):
     if not _VALIDOS[tipo].match(valor or ""):
         return {"alias": "El alias solo puede tener letras, números, punto, guion y guion bajo.",
                 "correo": "El correo no parece válido.",
-                "telefono": "El teléfono debe tener solo números (con prefijo +34 si es extranjero)."}[tipo]
+                "telefono": "El teléfono debe tener solo números (con prefijo +34 si es extranjero).",
+                "nombre": "El nombre solo puede tener letras, espacios, guiones y apóstrofos."}[tipo]
+    if tipo == "nombre" and len(valor.split()) < 2:
+        return "Escribe al menos el nombre y el primer apellido."
     return None
+
+
+def sin_tildes(texto):
+    t = unicodedata.normalize("NFKD", texto or "")
+    return "".join(c for c in t if not unicodedata.combining(c))
+
+
+CAMPOS_NOMBRE = {"nombre": ("Nombre", True), "apellido1": ("Primer apellido", True),
+                 "apellido2": ("Segundo apellido", False), "ciudad": ("Ciudad o provincia", False),
+                 "empresa": ("Empresa o centro", False), "profesion": ("Profesión", False),
+                 "pais": ("País", False)}
+_CONTEXTO = re.compile(r"^[^<>\"{}\\]{1,80}$")
+
+
+def separar_nombre(valor):
+    """«Nombre Apellido1 Apellido2» → campos. Para pistas y llamadas sin campos (los dos últimos son apellidos)."""
+    p = valor.split()
+    if len(p) == 2:
+        return {"nombre": p[0], "apellido1": p[1], "apellido2": ""}
+    # Agrupa partículas con su apellido: «de la Fuente», «del Río», «San Martín»
+    particulas = {"de", "del", "la", "las", "los", "y", "san", "santa"}
+    grupos = []
+    for w in reversed(p):
+        if grupos and w.lower() in particulas and len(grupos) <= 2 and len(p) - sum(len(g) for g in grupos) > 1:
+            grupos[-1].insert(0, w)
+        else:
+            grupos.append([w])
+    grupos = [" ".join(g) for g in reversed(grupos)]
+    if len(grupos) == 2:
+        return {"nombre": grupos[0], "apellido1": grupos[1], "apellido2": ""}
+    return {"nombre": " ".join(grupos[:-2]), "apellido1": grupos[-2], "apellido2": grupos[-1]}
+
+
+def datos_nombre(d):
+    """Valida los campos de una búsqueda por nombre. Devuelve (error, campos limpios, nombre completo)."""
+    limpio = {}
+    for k, (rotulo, obligatorio) in CAMPOS_NOMBRE.items():
+        v = " ".join(str(d.get(k) or "").split())
+        if not v:
+            if obligatorio:
+                return f"Falta el campo «{rotulo}».", None, None
+            continue
+        if k in ("nombre", "apellido1", "apellido2"):
+            if len(v) > 60 or not _VALIDOS["nombre"].match(v):
+                return f"«{rotulo}» solo puede tener letras, espacios, guiones y apóstrofos.", None, None
+        elif not _CONTEXTO.match(v):
+            return f"«{rotulo}» es demasiado largo o tiene caracteres no permitidos.", None, None
+        limpio[k] = v
+    limpio.setdefault("pais", "España")
+    limpio["diminutivos"] = bool(d.get("diminutivos"))
+    valor = " ".join(limpio[k] for k in ("nombre", "apellido1", "apellido2") if limpio.get(k))
+    return None, limpio, valor
 
 
 def clave_valor(tipo, valor):
@@ -43,6 +103,8 @@ def clave_valor(tipo, valor):
     valor = str(valor or "").lower()
     if tipo == "telefono":
         return re.sub(r"\D", "", valor)[-9:]
+    if tipo == "nombre":
+        return " ".join(re.sub(r"[^a-z0-9ñ ]", " ", sin_tildes(valor)).split())
     return valor
 
 
@@ -66,6 +128,10 @@ def _clave(h):
             u = urlparse(h["url"].lower())
             return base + "cuenta:" + (u.netloc.removeprefix("www.") + u.path.rstrip("/"))
         return None
+    if h.get("busqueda_tipo") == "nombre" and h.get("url"):
+        # La misma página encontrada desde dos fuentes (p. ej. web general y LinkedIn)
+        u = urlparse(h["url"].lower())
+        return base + "pagina:" + u.netloc.removeprefix("www.") + u.path.rstrip("/")
     if h["tipo"] == "registro":
         return base + "registro:" + str(datos.get("dominio", h.get("url", ""))).lower().removeprefix("www.")
     return None
@@ -121,13 +187,14 @@ def _nombres(h):
             yield v.strip()
 
 
-def relacionados(hallazgos):
+def relacionados(hallazgos, busquedas=()):
     """Identidades relacionadas con cada búsqueda: alias, correos, teléfonos y nombres.
 
     Se agrupan las pistas de todas las fichas no descartadas, indicando qué
     herramientas y fichas las respaldan.
     """
     res = {}
+    buscados = {(b["tipo"], clave_valor(b["tipo"], b["valor"])) for b in busquedas}
     for h in hallazgos:
         if h.get("estado") == "descartado":
             continue
@@ -142,7 +209,9 @@ def relacionados(hallazgos):
             if p.get("motivo"):
                 e["motivos"].add(p["motivo"])
         for n in _nombres(h):
-            e = b["nombre"].setdefault(n.lower(), {"valor": n, "herramientas": set(), "fichas": [], "motivos": set()})
+            e = b["nombre"].setdefault(clave_valor("nombre", n), {
+                "valor": n, "herramientas": set(), "fichas": [], "motivos": set(), "origen_id": h["id"],
+                "ya_buscado": ("nombre", clave_valor("nombre", n)) in buscados})
             e["herramientas"].add(h["herramienta"])
             e["fichas"].append(h["orden"])
     salida = {}
@@ -152,3 +221,37 @@ def relacionados(hallazgos):
                                  key=lambda e: (-len(e["herramientas"]), -len(e["fichas"]), e["valor"].lower()))
                        for t, g in grupos.items()}
     return salida
+
+
+# ---------- Búsqueda por nombre: búsquedas preparadas ----------
+def _g(q, **extra):
+    return "https://www.google.com/search?" + "&".join([f"q={quote_plus(q)}"] + [f"{k}={v}" for k, v in extra.items()])
+
+
+def enlaces_preparados(b):
+    """Enlaces listos para abrir a mano: sitios que no dejan buscar a los robots o piden sesión."""
+    d = b.get("extra") or {}
+    if b.get("tipo") != "nombre" or not d.get("nombre"):
+        return []
+    n, a1, a2 = d["nombre"], d["apellido1"], d.get("apellido2", "")
+    completo = " ".join(x for x in (n, a1, a2) if x)
+    corto = f"{n} {a1}"
+    invertido = f"{a1} {a2}, {n}" if a2 else f"{a1}, {n}"
+    ctx = " ".join(f'"{d[k]}"' for k in ("ciudad", "empresa") if d.get(k))
+    enlaces = [
+        ("Google", _g(f'"{completo}"'), "La búsqueda exacta del nombre completo."),
+        ("Google con tus datos", _g(f'"{completo}" {ctx}'), "Nombre más la ciudad y la empresa que indicaste.") if ctx else None,
+        ("Google Imágenes", _g(f'"{completo}"', tbm="isch"), "Fotos asociadas al nombre."),
+        ("LinkedIn (con tu sesión)", "https://www.linkedin.com/search/results/people/?keywords=" + quote_plus(completo),
+         "El buscador de personas de LinkedIn, que muestra más que Google."),
+        ("Facebook (con tu sesión)", "https://www.facebook.com/search/people/?q=" + quote_plus(corto), "Personas con ese nombre en Facebook."),
+        ("X (Twitter)", "https://x.com/search?f=user&q=" + quote_plus(corto), "Cuentas de X con ese nombre."),
+        ("TikTok", "https://www.tiktok.com/search/user?q=" + quote_plus(corto), "Cuentas de TikTok con ese nombre."),
+        ("BOE", _g(f'"{invertido}" site:boe.es'), "Nombramientos, oposiciones, sanciones y edictos en el BOE."),
+        ("BORME y empresas", _g(f'"{completo}" (site:boe.es/borme OR site:empresia.es OR site:infocif.es OR site:axesor.es)'),
+         "Cargos en empresas: administrador, apoderado, socio único…"),
+        ("Documentos PDF", _g(f'"{completo}" filetype:pdf'), "Listas de admitidos, actas, currículos y otros PDF."),
+        ("Google Académico", "https://scholar.google.es/scholar?q=" + quote_plus(f'"{completo}"'), "Tesis y publicaciones académicas."),
+        ("Esquelas", _g(f'"{completo}" esquela OR fallecimiento OR "en paz descanse"'), "Esquelas y obituarios, que suelen nombrar a la familia."),
+    ]
+    return [{"nombre": e[0], "url": e[1], "nota": e[2]} for e in enlaces if e]

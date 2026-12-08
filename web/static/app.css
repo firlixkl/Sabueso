@@ -92,6 +92,22 @@ h2 { margin: 0; font-family: var(--maquina); font-weight: 400; font-size: 22px; 
 .flecha { height: 42px; padding: 0 30px 0 24px; border: none; background: var(--ink); color: var(--card);
   font-weight: 700; letter-spacing: .08em; clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%); }
 .flecha:hover:not(:disabled) { background: var(--sepia); }
+/* Búsqueda por nombre */
+.nombre-campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 18px; }
+.nombre-campo { display: flex; flex-direction: column; gap: 2px; }
+.nombre-campo .rotulo { font-size: 12px; color: var(--muted); letter-spacing: .06em; }
+.nombre-mas { margin-top: 12px; font-size: 13px; }
+.nombre-mas summary { cursor: pointer; color: var(--sepia); }
+.nombre-mas p { margin: 6px 0; font-size: 12px; }
+.nombre-contexto { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 18px; }
+.nombre-contexto label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.consulta .nombre-contexto input[type=text] { height: 30px; font-size: 15px; }
+.nombre-dim { display: flex; gap: 6px; align-items: baseline; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.nombre-dim input { accent-color: var(--sepia); }
+.preparadas { border: 1.5px dashed var(--sepia); padding: 6px 10px; font-size: 12px; margin: 6px 0; }
+.preparadas summary { cursor: pointer; font-weight: 700; color: var(--sepia); letter-spacing: .04em; }
+.preparadas ul { margin: 4px 0; padding-left: 16px; columns: 2 320px; }
+.preparadas li { break-inside: avoid; margin-bottom: 3px; }
 .herramientas { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 13px; }
 .herramientas label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .herramientas input { accent-color: var(--sepia); }
@@ -190,6 +206,7 @@ dialog input[type=text] { width: 100%; height: 36px; border: none; border-bottom
   .marca .lema { display: none; }
   main { padding: 18px 14px 40px; }
   .consulta-fila { flex-wrap: wrap; }
+  .nombre-campos { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .en-curso { animation: none; } }
 

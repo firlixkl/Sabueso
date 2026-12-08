@@ -5,7 +5,8 @@
 COMPOSE_MIN="2.24.0"        # env_file con «required» necesita Compose 2.24 o superior
 COMPOSE_DESCARGA="v2.40.3"  # versión que se descarga si el sistema no trae una válida
 DISCO_MIN_GB=4              # espacio libre recomendado para construir las imágenes
-HERRAMIENTAS="maigret sherlock whatsmyname holehe ghunt h8mail filtraciones perfiles buscaweb phoneinfoga ignorant"
+HERRAMIENTAS="maigret sherlock whatsmyname holehe ghunt h8mail filtraciones perfiles buscaweb phoneinfoga ignorant nombre"
+SERVICIOS="web searxng"        # lo que queda encendido: la web y el buscador local de la búsqueda por nombre
 SOCKET=/var/run/docker.sock
 # Sabueso usa siempre el Docker del sistema (el que monta la web), aunque haya
 # Docker Desktop u otro contexto activo. No cambia tu configuración de Docker.
@@ -92,6 +93,12 @@ construir() {  # construir [--pull] imágenes… — sigue aunque falle una herr
   FALLIDAS=""
   if [ "${1:-}" = "--pull" ]; then pull="--pull"; shift; fi
   for img in "$@"; do
+    if [ "$img" = "searxng" ]; then  # el buscador local no se construye: se descarga ya hecho
+      paso "Descargando el buscador local (SearXNG)"
+      if dc pull searxng; then bien "searxng listo."
+      else aviso "No se pudo descargar SearXNG: la búsqueda por nombre no funcionará."; FALLIDAS="$FALLIDAS searxng"; fi
+      continue
+    fi
     paso "Construyendo $img"
     # shellcheck disable=SC2086
     if dc --profile herramientas build $pull "$img"; then bien "$img lista."

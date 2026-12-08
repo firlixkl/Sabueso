@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS busquedas (
     tipo TEXT NOT NULL,
     valor TEXT NOT NULL,
     origen_hallazgo_id INTEGER REFERENCES hallazgos(id) ON DELETE SET NULL,
+    extra TEXT DEFAULT '{}',
     creado TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS ejecuciones (
@@ -59,7 +60,7 @@ CREATE INDEX IF NOT EXISTS ix_h_caso ON hallazgos(caso_id);
 CREATE INDEX IF NOT EXISTS ix_b_caso ON busquedas(caso_id);
 """
 
-JSON_CAMPOS = {"fuentes", "pistas", "datos", "avisos"}
+JSON_CAMPOS = {"fuentes", "pistas", "datos", "avisos", "extra"}
 
 
 def ahora():
@@ -85,7 +86,15 @@ def con():
     if _con is None:
         _con = _conectar()
         _con.executescript(ESQUEMA)
+        _migrar(_con)
     return _con
+
+
+def _migrar(c):
+    """Añade a las bases de datos antiguas las columnas nuevas, sin tocar lo que ya hay."""
+    columnas = {r["name"] for r in c.execute("PRAGMA table_info(busquedas)")}
+    if "extra" not in columnas:  # datos de la búsqueda por nombre (apellidos, ciudad, empresa…)
+        c.execute("ALTER TABLE busquedas ADD COLUMN extra TEXT DEFAULT '{}'")
 
 
 @contextmanager
