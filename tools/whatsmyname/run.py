@@ -3,6 +3,11 @@
 El proyecto WhatsMyName solo publica la base de datos (wmn-data.json), así que
 este script aplica sus reglas: un perfil existe si el código HTTP coincide con
 `e_code` y la respuesta contiene `e_string`, y no contiene `m_string`.
+
+Que no coincida no basta para decir «no existe»: solo cuenta como «no encontrado»
+si la respuesta es la de un perfil inexistente (`m_code` / `m_string`). Cualquier
+otra cosa (403 de un cortafuegos, 429, 5xx, una página de captcha) es «no se pudo
+comprobar».
 """
 import asyncio
 import json
@@ -12,7 +17,7 @@ import sys
 import aiohttp
 
 sys.path.insert(0, "/app")
-from sabueso_out import argumentos, emitir, item, log  # noqa: E402
+from sabueso_out import argumentos, consultada, emitir, item, log, no_consultada  # noqa: E402
 
 H = "WhatsMyName"
 tipo, alias = argumentos(["alias"])
@@ -49,10 +54,12 @@ async def comprobar(sesion, sem, s):
                 codigo = resp.status
         except Exception as e:  # noqa: BLE001
             return ("error", s, bonita, str(e)[:80])
-    if codigo == s["e_code"] and s["e_string"] in texto and not (
-            s.get("m_string") and s["m_string"] in texto and s["m_string"] != s["e_string"]):
+    falta = bool(s.get("m_string")) and s["m_string"] in texto and s["m_string"] != s["e_string"]
+    if codigo == s["e_code"] and s["e_string"] in texto and not falta:
         return ("ok", s, bonita, codigo)
-    return ("no", s, bonita, codigo)
+    if codigo == s.get("m_code") or falta:
+        return ("no", s, bonita, codigo)
+    return ("error", s, bonita, f"respuesta inesperada (HTTP {codigo})")
 
 
 async def principal():
@@ -67,7 +74,9 @@ items, errores = [], 0
 for estado, s, url, info in resultados:
     if estado == "error":
         errores += 1
+        no_consultada(s["name"], info or "no respondió")
         continue
+    consultada()
     if estado != "ok":
         continue
     items.append(item(
@@ -81,5 +90,6 @@ for estado, s, url, info in resultados:
         datos={"sitio": s["name"], "categoria": s.get("cat")},
     ))
 log(f"{len(sitios)} sitios comprobados, {len(items)} coincidencias, {errores} errores de red")
-emitir(H, items, avisos=[f"{len(sitios)} sitios comprobados ({errores} no respondieron)."
+emitir(H, items, avisos=[f"{len(sitios)} sitios: {len(sitios) - errores} respondieron, "
+                         f"{errores} no se pudieron comprobar."
                          + ("" if NSFW else " Sitios para adultos excluidos.")])

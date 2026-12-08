@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ajustes, analisis, db, informe, runner
+from . import ajustes, analisis, db, evidencias, informe, runner
 
 ESTATICOS = Path(__file__).resolve().parent.parent / "static"
 app = FastAPI(title="Sabueso", docs_url="/api/docs", redoc_url=None)
@@ -69,6 +69,8 @@ def _resumen(caso_id):
     r["busquedas"] = db.una("SELECT COUNT(*) n FROM busquedas WHERE caso_id=?", caso_id)["n"]
     r["en_curso"] = db.una("SELECT COUNT(*) n FROM ejecuciones e JOIN busquedas b ON b.id=e.busqueda_id "
                            "WHERE b.caso_id=? AND e.estado IN ('pendiente','ejecutando')", caso_id)["n"]
+    r["capturando"] = db.una("SELECT COUNT(*) n FROM evidencias v JOIN hallazgos h ON h.id=v.hallazgo_id "
+                             "WHERE h.caso_id=? AND v.estado IN ('pendiente','capturando')", caso_id)["n"]
     return {k: v or 0 for k, v in r.items()}
 
 
@@ -82,10 +84,28 @@ def _hallazgos(caso_id, busqueda_id=None):
     hs = db.todas(sql + " ORDER BY h.orden", *args)
     todas = db.todas("SELECT tipo, valor FROM busquedas WHERE caso_id=?", caso_id)
     if busqueda_id:  # la corroboración se calcula siempre con todo el caso
-        completo = analisis.enriquecer(db.todas(sql + " ORDER BY h.orden", caso_id), todas)
+        completo = _con_evidencia(analisis.enriquecer(db.todas(sql + " ORDER BY h.orden", caso_id), todas))
         por_id = {h["id"]: h for h in completo}
         return [por_id[h["id"]] for h in hs]
-    return analisis.enriquecer(hs, todas)
+    return _con_evidencia(analisis.enriquecer(hs, todas))
+
+
+def _con_evidencia(hs):
+    """Añade a cada ficha su captura (archivo, fecha, SHA-256) y si su contenido sigue íntegro."""
+    if not hs:
+        return hs
+    ids = [h["id"] for h in hs]
+    marcas = ",".join("?" * len(ids))
+    evs = {v["hallazgo_id"]: v for v in db.todas(
+        f"SELECT hallazgo_id, estado, url_final, titulo, http, archivo, sha256, html, html_sha256, tipo, fecha, error "
+        f"FROM evidencias WHERE hallazgo_id IN ({marcas})", *ids)}
+    for h in hs:
+        v = evs.get(h["id"])
+        if v:
+            v["archivo"], v["html"] = bool(v["archivo"]), bool(v["html"])  # la ruta no sale de la web
+        h["evidencia"] = v
+        h["integra"] = evidencias.integra(h)
+    return hs
 
 
 # ---------- Herramientas ----------
@@ -179,10 +199,13 @@ def ver_caso(caso_id: int):
     c = _caso(caso_id)
     bs = db.todas("SELECT * FROM busquedas WHERE caso_id=? ORDER BY id DESC", caso_id)
     for b in bs:
-        b["ejecuciones"] = db.todas("SELECT id, herramienta, estado, inicio, fin, error, avisos, comando "
-                                    "FROM ejecuciones WHERE busqueda_id=? ORDER BY id", b["id"])
+        b["ejecuciones"] = db.todas(
+            "SELECT id, herramienta, estado, resultado, cobertura, inicio, fin, error, avisos, comando, salida_sha256,"
+            " (SELECT COUNT(*) FROM hallazgos h WHERE h.ejecucion_id=e.id) n_hallazgos "
+            "FROM ejecuciones e WHERE busqueda_id=? ORDER BY id", b["id"])
         for e in b["ejecuciones"]:
             e["nombre"] = runner.HERRAMIENTAS[e["herramienta"]]["nombre"]
+            e["resultado_texto"] = RESULTADOS.get(e["resultado"] or _resultado_antiguo(e), "")
         b["n_hallazgos"] = db.una("SELECT COUNT(*) n FROM hallazgos h JOIN ejecuciones e ON e.id=h.ejecucion_id "
                                   "WHERE e.busqueda_id=?", b["id"])["n"]
         if b["origen_hallazgo_id"]:
@@ -190,6 +213,25 @@ def ver_caso(caso_id: int):
             b["origen"] = o
         b["enlaces"] = analisis.enlaces_preparados(b)
     return {**c, "resumen": _resumen(caso_id), "busquedas": bs}
+
+
+# Lo que significa cada resultado. «No encontrado» solo si todas las fuentes respondieron.
+RESULTADOS = {
+    "encontrado": "Encontrado",
+    "no_encontrado": "No encontrado",
+    "incompleto": "No encontrado en lo consultado (algunas fuentes no respondieron)",
+    "no_consultado": "No se pudo consultar",
+    "sin_cobertura": "Sin resultados (versión antigua de la herramienta: no indica si todas las fuentes respondieron)",
+}
+
+
+def _resultado_antiguo(e):
+    """Búsquedas guardadas antes de distinguir los resultados."""
+    if e["estado"] == "error":
+        return "no_consultado"
+    if e["estado"] != "ok":
+        return None
+    return "encontrado" if e.get("n_hallazgos") else "sin_cobertura"
 
 
 @app.patch("/api/casos/{caso_id}")
@@ -206,6 +248,7 @@ def cambiar_caso(caso_id: int, d: CasoCambio):
 def borrar_caso(caso_id: int):
     _caso(caso_id)
     db.ejecutar("DELETE FROM casos WHERE id=?", caso_id)
+    evidencias.borrar_caso(caso_id)
     db.compactar()
     return Response(status_code=204)
 
@@ -215,6 +258,7 @@ def borrar_todo(d: Confirmacion):
     if d.confirmar != "BORRAR":
         raise HTTPException(422, "Escribe BORRAR para confirmar.")
     db.ejecutar("DELETE FROM casos")
+    evidencias.borrar_todo()
     db.compactar()
     return Response(status_code=204)
 
@@ -225,6 +269,7 @@ def restablecer(d: Confirmacion):
     if d.confirmar != "BORRAR":
         raise HTTPException(422, "Escribe BORRAR para confirmar.")
     db.ejecutar("DELETE FROM casos")
+    evidencias.borrar_todo()
     db.compactar()
     ajustes.restablecer()
     try:
@@ -277,7 +322,10 @@ def buscar(caso_id: int, d: BusquedaNueva):
 def borrar_busqueda(busqueda_id: int):
     if not db.una("SELECT id FROM busquedas WHERE id=?", busqueda_id):
         raise HTTPException(404, "La búsqueda no existe.")
+    archivos = db.todas("SELECT v.archivo, v.html FROM evidencias v JOIN hallazgos h ON h.id=v.hallazgo_id "
+                        "JOIN ejecuciones e ON e.id=h.ejecucion_id WHERE e.busqueda_id=?", busqueda_id)
     db.ejecutar("DELETE FROM busquedas WHERE id=?", busqueda_id)
+    evidencias.borrar_archivos(archivos)
     db.compactar()
     return Response(status_code=204)
 
@@ -316,11 +364,85 @@ def marcar(hallazgo_id: int, d: HallazgoCambio):
     return db.una("SELECT id, estado, nota FROM hallazgos WHERE id=?", hallazgo_id)
 
 
+# ---------- Evidencias (capturas) ----------
+def _evidencia(hallazgo_id):
+    v = db.una("SELECT v.*, h.caso_id FROM evidencias v JOIN hallazgos h ON h.id=v.hallazgo_id "
+               "WHERE v.hallazgo_id=?", hallazgo_id)
+    if not v:
+        raise HTTPException(404, "Esta ficha no tiene evidencia.")
+    return v
+
+
+@app.get("/api/hallazgos/{hallazgo_id}/evidencia/{parte}")
+def ver_evidencia(hallazgo_id: int, parte: str, descargar: bool = False):
+    """La captura (o el documento original) y el HTML de la página, tal como se guardaron."""
+    v = _evidencia(hallazgo_id)
+    if parte not in ("archivo", "html") or not v.get(parte):
+        raise HTTPException(404, "No hay ese archivo.")
+    ruta = evidencias.ruta(v[parte])
+    if not Path(ruta).is_file():
+        raise HTTPException(404, "El archivo de la evidencia ya no está en data/evidencias.")
+    nombre = f"ficha_{v['caso_id']:03d}-{hallazgo_id}_{Path(ruta).name}"
+    # Solo las imágenes se muestran en el navegador. El HTML y los documentos capturados se descargan
+    # (como datos, sin ejecutarse): son páginas de terceros y no deben correr dentro de Sabueso.
+    if Path(ruta).suffix.lower() in (".png", ".jpg", ".gif", ".webp") and not descargar:
+        return FileResponse(ruta, headers={"X-Content-Type-Options": "nosniff",
+                                           "Content-Security-Policy": "default-src 'none'"})
+    return FileResponse(ruta, media_type="application/octet-stream", filename=nombre,
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.post("/api/hallazgos/{hallazgo_id}/captura", status_code=202)
+def recapturar(hallazgo_id: int):
+    v = _evidencia(hallazgo_id)
+    if v["estado"] == "sin_url":
+        raise HTTPException(422, "Esta ficha no tiene una página que capturar.")
+    if v["estado"] in ("pendiente", "capturando"):
+        return {"estado": v["estado"]}
+    if not runner.captura_disponible():
+        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+    # Una nueva captura no borra la anterior hasta que la sustituye.
+    db.ejecutar("UPDATE evidencias SET estado='pendiente', error=NULL WHERE hallazgo_id=?", hallazgo_id)
+    runner.capturar([hallazgo_id])
+    return {"estado": "pendiente"}
+
+
+@app.post("/api/casos/{caso_id}/capturas", status_code=202)
+def capturar_caso(caso_id: int):
+    """Captura las fichas del caso que aún no tienen captura (o cuya captura falló)."""
+    _caso(caso_id)
+    if not runner.captura_disponible():
+        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+    # Fichas anteriores a las capturas: se les crea su registro de evidencia.
+    for h in db.todas("SELECT id, url FROM hallazgos WHERE caso_id=? AND id NOT IN (SELECT hallazgo_id FROM evidencias)",
+                      caso_id):
+        ok = runner._capturable(h["url"])
+        db.ejecutar("INSERT INTO evidencias (hallazgo_id, estado, url) VALUES (?,?,?)",
+                    h["id"], "pendiente" if ok else "sin_url", h["url"] if ok else None)
+    ids = [r["hallazgo_id"] for r in db.todas(
+        "SELECT v.hallazgo_id FROM evidencias v JOIN hallazgos h ON h.id=v.hallazgo_id "
+        "WHERE h.caso_id=? AND (v.estado='error' OR (v.estado='pendiente' AND v.archivo IS NULL))", caso_id)]
+    if ids:
+        db.ejecutar(f"UPDATE evidencias SET estado='pendiente', error=NULL WHERE hallazgo_id IN "
+                    f"({','.join('?' * len(ids))})", *ids)
+    runner.capturar(ids)
+    return {"en_cola": len(ids)}
+
+
 # ---------- Informe ----------
 @app.get("/api/casos/{caso_id}/informe.pdf")
 def informe_pdf(caso_id: int, pendientes: bool = True, descartados: bool = False):
     caso = ver_caso(caso_id)
     hs = _hallazgos(caso_id)
+    for h in hs:  # en el informe sí van la ruta del archivo y una miniatura de la captura
+        v = h.get("evidencia")
+        if v and v.get("archivo"):
+            fila = db.una("SELECT archivo FROM evidencias WHERE hallazgo_id=?", h["id"])
+            v["ruta"] = "data/evidencias/" + fila["archivo"]
+            incluida = (h["estado"] == "valido" or (h["estado"] == "pendiente" and pendientes)
+                        or (h["estado"] == "descartado" and descartados))
+            if incluida and v.get("tipo") != "documento":
+                v["imagen"] = informe.miniatura(evidencias.ruta(fila["archivo"]))
     pdf = informe.generar(caso, hs, pendientes=pendientes, descartados=descartados,
                           relacionados=analisis.relacionados(hs, caso["busquedas"]))
     nombre = f"Sabueso_{caso['numero']}.pdf"

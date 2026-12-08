@@ -9,7 +9,7 @@ import requests
 from urllib.parse import quote
 
 sys.path.insert(0, "/app")
-from sabueso_out import argumentos, emitir, item, log  # noqa: E402
+from sabueso_out import argumentos, consultada, emitir, item, log, no_consultada  # noqa: E402
 
 H = "Filtraciones"
 tipo, correo = argumentos(["correo"])
@@ -37,29 +37,44 @@ CONSULTAR = [
 items, avisos = [], []
 
 
+def json_de(r):
+    try:
+        return r.json()
+    except ValueError:
+        return None
+
+
 def pedir(url, **kw):
+    """Devuelve la respuesta (también un 429 si persiste) o None si el servicio no respondió."""
+    ultima = None
     for intento in range(3):
         try:
-            r = S.get(url, timeout=25, **kw)
+            ultima = S.get(url, timeout=25, **kw)
         except requests.RequestException as e:
             log(f"{url}: {e}")
             time.sleep(2)
             continue
-        if r.status_code == 429:
+        if ultima.status_code == 429:
             time.sleep(3 + intento * 3)
             continue
-        return r
-    return None
+        return ultima
+    return ultima
 
 
 # ---------- XposedOrNot ----------
 r = pedir("https://api.xposedornot.com/v1/breach-analytics", params={"email": correo})
+d = json_de(r) if r is not None and r.ok else None
 if r is None:
-    avisos.append("XposedOrNot no respondió.")
-elif r.status_code == 404 or (r.ok and not r.json().get("ExposedBreaches")):
+    no_consultada("XposedOrNot", "no respondió")
+elif isinstance(d, dict) and d.get("Error") and "not found" not in str(d["Error"]).lower():
+    no_consultada("XposedOrNot", str(d["Error"]))
+elif r.status_code == 404 or (isinstance(d, dict) and not d.get("ExposedBreaches")):
+    consultada()
     avisos.append("XposedOrNot: el correo no aparece en ninguna filtración conocida.")
+elif r.ok and not isinstance(d, dict):
+    no_consultada("XposedOrNot", "respuesta no válida")
 elif r.ok:
-    d = r.json()
+    consultada()
     brechas = (d.get("ExposedBreaches") or {}).get("breaches_details") or []
     brechas.sort(key=lambda b: str(b.get("xposed_date", "")), reverse=True)
     for b in brechas[:MAX_FICHAS]:
@@ -115,15 +130,19 @@ elif r.ok:
             confianza=65, datos=pastes,
         ))
 else:
-    avisos.append(f"XposedOrNot respondió con error {r.status_code}.")
+    no_consultada("XposedOrNot", f"error HTTP {r.status_code}"
+                  + (" (límite de consultas)" if r.status_code == 429 else ""))
 
 # ---------- LeakCheck (API pública) ----------
 r = pedir("https://leakcheck.io/api/public", params={"check": correo})
+d = json_de(r) if r is not None and r.ok else None
 if r is None:
-    avisos.append("LeakCheck no respondió.")
+    no_consultada("LeakCheck", "no respondió")
+elif r.ok and not isinstance(d, dict):
+    no_consultada("LeakCheck", "respuesta no válida")
 elif r.ok:
-    d = r.json()
     if d.get("success") and d.get("found"):
+        consultada()
         fuentes = d.get("sources") or []
         campos = [c for c in d.get("fields") or [] if c not in ("origin", "id")]
         pw = "password" in campos
@@ -141,11 +160,13 @@ elif r.ok:
             datos={"campos": campos, "fuentes": fuentes, "fuente": "LeakCheck",
                    "contrasena": pw, "consultar": CONSULTAR if pw else []},
         ))
-    elif d.get("success"):
+    elif d.get("success") or "not found" in str(d.get("error", "")).lower():
+        consultada()
         avisos.append("LeakCheck: el correo no aparece en sus filtraciones.")
-    else:
-        avisos.append(f"LeakCheck: {d.get('error', 'sin datos')}")
+    else:  # p. ej. «Limit reached»: no se ha comprobado nada
+        no_consultada("LeakCheck", d.get("error") or "sin datos")
 else:
-    avisos.append(f"LeakCheck respondió con error {r.status_code}.")
+    no_consultada("LeakCheck", f"error HTTP {r.status_code}"
+                  + (" (límite de consultas)" if r.status_code == 429 else ""))
 
 emitir(H, items, avisos)
