@@ -73,6 +73,32 @@ HERRAMIENTAS["imagen_inversa"] = {
     "archivo": True, "desmarcada": True, "fijo": {"SABUESO_FUENTE": "inversa"},
     "aviso": "Envía la imagen a Yandex, Bing y TinEye.",
     "descripcion": "Páginas donde aparece la imagen según Yandex, Bing y TinEye. Envía la imagen a esos servicios."}
+# Búsqueda de empresas: una imagen (sabueso/empresa) con tres fuentes. BORME y directorios pasan por el
+# buscador local SearXNG para encontrar las páginas; OpenCorporates necesita token y viene desmarcada sin él.
+EMPRESA = {
+    "borme": ("Registro mercantil (BORME)", "Lee los BORME donde sale la empresa: constitución, domicilio, objeto, "
+              "capital, nombramientos y ceses de administradores y apoderados.", RED_BUSCADOR, 400),
+    "directorios": ("Directorios y CIF", "Fichas en infocif, empresia, librebor…: CIF (con su dígito de control y VIES) "
+                    "y posible web oficial.", RED_BUSCADOR, 300),
+    "opencorporates": ("OpenCorporates", "Datos registrales y cargos desde la API de OpenCorporates (necesita token).",
+                       None, 200),
+}
+for _f, (_n, _d, _red, _t) in EMPRESA.items():
+    HERRAMIENTAS[f"empresa_{_f}"] = {"nombre": _n, "tipos": ["empresa"], "timeout": _t, "descripcion": _d,
+                                     "imagen": "sabueso/empresa:latest", "red": _red, "fijo": {"SABUESO_FUENTE": _f}}
+HERRAMIENTAS["empresa_opencorporates"].update(entorno=["OPENCORPORATES_"], requiere="Necesita un token de OpenCorporates")
+# Búsqueda por dominio: una imagen (sabueso/dominio) con tres fuentes, sin pasar por el buscador.
+DOMINIO = {
+    "whois": ("Whois / RDAP", "Titular (si no está oculto), registrador, fechas de alta y caducidad, servidores DNS "
+              "y correos de contacto.", 200),
+    "dns": ("DNS y alojamiento", "Registros DNS: dónde está alojada la web, proveedor de correo y servicios verificados "
+            "(Google, Microsoft, Meta…). De cada IP, su red y su dueño.", 200),
+    "subdominios": ("Subdominios", "Subdominios que aparecen en los certificados públicos (crt.sh y Cert Spotter) "
+                    "y cuáles siguen activos.", 400),
+}
+for _f, (_n, _d, _t) in DOMINIO.items():
+    HERRAMIENTAS[f"dominio_{_f}"] = {"nombre": _n, "tipos": ["dominio"], "timeout": _t, "descripcion": _d,
+                                     "imagen": "sabueso/dominio:latest", "fijo": {"SABUESO_FUENTE": _f}}
 for _k, _h in HERRAMIENTAS.items():
     _h.setdefault("imagen", f"sabueso/{_k}:latest")
 HERRAMIENTAS["maigret"]["entorno"] = ["MAIGRET_TOP_SITES"]

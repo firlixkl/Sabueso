@@ -98,7 +98,8 @@ def resultado(items, error, consultadas, fallidas):
 def entidad(tipo, valor, **props):
     """Un nodo para el grafo de relaciones: se identifica por «tipo:valor».
 
-    tipo: imagen | dispositivo | lugar | persona | web | cuenta | correo | alias | telefono
+    tipo: imagen | dispositivo | lugar | persona | web | cuenta | correo | alias | telefono |
+          empresa | dominio | subdominio | ip | organizacion | servicio
     """
     return {"id": f"{tipo}:{valor}", "tipo": tipo, "valor": valor, **{k: v for k, v in props.items() if v}}
 

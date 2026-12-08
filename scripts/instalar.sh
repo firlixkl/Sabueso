@@ -207,7 +207,7 @@ describir() {  # texto que se enseña en el plan y antes de cada paso
     instalar_compose) echo "Instalar Docker Compose $COMPOSE_DESCARGA (descarga oficial de GitHub, con su suma SHA-256 comprobada)" ;;
     cambiar_puerto)   echo "Cambiar el puerto de la web a $PUERTO_NUEVO en config/credenciales.env" ;;
     arreglar_datos)   echo "Pasar la carpeta data/ a tu usuario («$YO_USUARIO»)" ;;
-    construir_imagenes) echo "Construir las 15 imágenes de Sabueso y descargar el buscador SearXNG$( [ "$IMAGENES" -gt 0 ] && echo " (las existentes se actualizan)")" ;;
+    construir_imagenes) echo "Construir las 17 imágenes de Sabueso y descargar el buscador SearXNG$( [ "$IMAGENES" -gt 0 ] && echo " (las existentes se actualizan)")" ;;
     arrancar_web)     echo "Arrancar la web en http://127.0.0.1:${PUERTO_NUEVO:-$PUERTO}" ;;
   esac
 }

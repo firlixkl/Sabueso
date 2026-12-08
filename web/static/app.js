@@ -3,17 +3,22 @@
  * los resultados son datos de terceros y nunca se interpretan como HTML. */
 "use strict";
 
-const TIPOS = { nombre: "Nombre", alias: "Alias", correo: "Correo", telefono: "Teléfono", imagen: "Imagen" };
+const TIPOS = { nombre: "Nombre", alias: "Alias", correo: "Correo", telefono: "Teléfono", imagen: "Imagen",
+  empresa: "Empresa", dominio: "Dominio" };
+// Pestañas de cada sección de la cabecera. Un caso guarda búsquedas de las dos secciones.
+const SECCIONES = { personas: ["nombre", "alias", "correo", "telefono", "imagen"], empresas: ["empresa", "dominio"] };
 // Lo que se muestra de cada búsqueda: en las de imagen, el nombre del archivo (el valor es su SHA-256).
 const valorBusqueda = (b) => (b.tipo === "imagen" ? (b.extra || {}).nombre || `${b.valor.slice(0, 12)}…` : b.valor);
-const RÓTULO = { alias: "ALIAS:", correo: "CORREO:", telefono: "TELÉFONO:" };
-const EJEMPLO = { alias: "pacoperez84", correo: "nombre@dominio.es", telefono: "+34 612 345 678" };
+const RÓTULO = { alias: "ALIAS:", correo: "CORREO:", telefono: "TELÉFONO:", empresa: "EMPRESA O CIF:", dominio: "DOMINIO:" };
+const EJEMPLO = { alias: "pacoperez84", correo: "nombre@dominio.es", telefono: "+34 612 345 678",
+  empresa: "Construcciones Pérez SL  ·  o el CIF: B12345678", dominio: "empresa.es" };
 
 const estado = {
   herramientas: [],
   caso: null,
   hallazgos: [],
-  tipo: "nombre",
+  seccion: localStorage.getItem("sabueso.seccion") === "empresas" ? "empresas" : "personas",
+  tipo: localStorage.getItem("sabueso.seccion") === "empresas" ? "empresa" : "nombre",
   rellenar: null, // datos para rellenar el formulario de nombre desde una pista
   filtro: "todos",
   // Fuentes ocultas en los resultados y paneles plegados: se recuerdan entre visitas.
@@ -100,7 +105,17 @@ function irA(ruta) { if (location.hash !== ruta) location.hash = ruta; else enru
 $("#ir-casos").addEventListener("click", () => irA("#/"));
 $("#nav-casos").addEventListener("click", () => irA("#/"));
 $("#nav-conexiones").addEventListener("click", () => irA("#/conexiones"));
-$("#nav-personas").addEventListener("click", () => irA(estado.ultimoCaso ? `#/caso/${estado.ultimoCaso}` : "#/"));
+function irSeccion(seccion) {
+  if (estado.seccion !== seccion) {
+    estado.seccion = seccion;
+    estado.tipo = SECCIONES[seccion][0];
+    localStorage.setItem("sabueso.seccion", seccion);
+  }
+  irA(estado.ultimoCaso ? `#/caso/${estado.ultimoCaso}` : "#/");
+}
+const navSeccion = () => (estado.seccion === "empresas" ? "#nav-empresas" : "#nav-personas");
+$("#nav-personas").addEventListener("click", () => irSeccion("personas"));
+$("#nav-empresas").addEventListener("click", () => irSeccion("empresas"));
 function marcarNav(id) {
   for (const b of document.querySelectorAll(".cabecera nav .pestana-nav")) {
     b.classList.remove("activa");
@@ -194,7 +209,7 @@ async function borrarTodo() {
 
 // ---------- caso ----------
 async function abrirCaso(id) {
-  marcarNav("#nav-personas");
+  marcarNav(navSeccion());
   try {
     estado.caso = await api("GET", `/api/casos/${id}`);
     estado.ultimoCaso = id;
@@ -332,6 +347,8 @@ function camposNombre() {
   };
 }
 
+AYUDA.empresa = "Escribe la denominación (mejor con su forma jurídica: SL, SA…) o el CIF. El BORME y los directorios se buscan con el buscador local; Sabueso descarga los BORME de boe.es y lee los nombramientos y ceses. Cada búsqueda trae además enlaces preparados (BOE, LibreBORME, Infocif, Registradores…).";
+AYUDA.dominio = "Escribe el dominio (o pega la URL de la web). Whois y DNS consultan los registros públicos del dominio; los subdominios salen de los certificados públicos (crt.sh). No se ataca ni se escanea la web.";
 AYUDA.imagen = "Los metadatos se leen sin conexión. La búsqueda inversa automática envía la imagen a Yandex, Bing y TinEye: márcala solo si no te importa que salga del equipo. Siempre tienes además búsquedas preparadas para hacerla a mano.";
 
 function camposImagen() {
@@ -390,6 +407,8 @@ function camposImagen() {
 }
 
 function formularioConsulta() {
+  if (!SECCIONES[estado.seccion].includes(estado.tipo)) estado.tipo = SECCIONES[estado.seccion][0];
+  const porFuentes = ["nombre", "empresa", "dominio"].includes(estado.tipo);
   const herrs = estado.herramientas.filter((x) => x.tipos.includes(estado.tipo));
   const esNombre = estado.tipo === "nombre";
   const esImagen = estado.tipo === "imagen";
@@ -437,14 +456,15 @@ function formularioConsulta() {
     } catch (e) { err.textContent = e.message; }
   };
   const pestañas = [
-    ...Object.keys(TIPOS).map((t) => h("button", {
+    ...SECCIONES[estado.seccion].map((t) => h("button", {
       class: "pestana" + (t === estado.tipo ? " activa" : ""), type: "button", "aria-pressed": String(t === estado.tipo),
       onclick: () => { estado.tipo = t; const f = formularioConsulta(); $("#form-consulta").replaceWith(f); f.querySelector("input[type=text]").focus(); },
     }, TIPOS[t])),
   ];
   const buscar = h("button", { class: "flecha", type: "submit" }, "BUSCAR");
   const filaHerr = h("div", { class: "fila-herr" },
-    h("span", { class: "rotulo-fila" }, esNombre ? "FUENTES" : "HERRAMIENTAS", esNombre ? ayuda(AYUDA.fuentes) : esImagen ? ayuda(AYUDA.imagen) : null),
+    h("span", { class: "rotulo-fila" }, porFuentes ? "FUENTES" : "HERRAMIENTAS",
+      esNombre ? ayuda(AYUDA.fuentes) : esImagen ? ayuda(AYUDA.imagen) : AYUDA[estado.tipo] ? ayuda(AYUDA[estado.tipo]) : null),
     h("div", { class: "herramientas" }, casillas));
   return h("form", { id: "form-consulta", onsubmit: lanzar },
     h("div", { class: "pestanas", role: "group", "aria-label": "Tipo de búsqueda" }, pestañas),
@@ -484,7 +504,7 @@ function pintarResultados() {
   const c = estado.caso;
   if (!c.busquedas.length) {
     cont.replaceChildren(h("div", { class: "vacio" },
-      "Elige el tipo de dato, escríbelo y pulsa BUSCAR. Cada herramienta se ejecuta en su propio contenedor y sus resultados aparecen aquí como fichas."));
+      "Elige el tipo de dato, escríbelo y pulsa BUSCAR (las empresas y los dominios están en la pestaña EMPRESAS de arriba). Cada herramienta se ejecuta en su propio contenedor y sus resultados aparecen aquí como fichas."));
     return;
   }
   const herrs = [...new Set([...estado.hallazgos.map((x) => x.herramienta),
@@ -718,7 +738,8 @@ function panelEnlaces(b) {
 function panelRelacionados(b) {
   const r = (estado.relacionados || {})[b.id];
   if (!r) return null;
-  const filas = [["nombre", "Nombres"], ["alias", "Alias"], ["correo", "Correos"], ["telefono", "Teléfonos"]]
+  const filas = [["nombre", "Nombres"], ["empresa", "Empresas"], ["dominio", "Dominios"], ["alias", "Alias"],
+    ["correo", "Correos"], ["telefono", "Teléfonos"]]
     .filter(([t]) => r[t] && r[t].length)
     .map(([t, rot]) => h("div", { class: "rel-fila" },
       h("div", { class: "rel-tipo" }, rot),
@@ -870,6 +891,9 @@ async function seguirPista(x, p) {
   if (p.tipo === "nombre") {
     // El nombre se revisa antes de buscar: hay que confirmar qué es nombre y qué apellidos.
     estado.tipo = "nombre";
+    estado.seccion = "personas";
+    localStorage.setItem("sabueso.seccion", "personas");
+    marcarNav("#nav-personas");
     estado.rellenar = { ...separarNombre(p.valor), origen: x.id };
     const f = formularioConsulta();
     $("#form-consulta").replaceWith(f);
