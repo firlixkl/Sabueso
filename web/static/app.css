@@ -155,7 +155,9 @@ h2 { margin: 0; font-family: var(--maquina); font-weight: 400; font-size: 22px; 
 .estado-herr { font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; }
 .estado-herr .ok { color: var(--ok); }
 .estado-herr .err { color: var(--ko); font-weight: 700; }
-.estado-herr .vacio { color: var(--muted); }
+.estado-herr .nada { color: var(--muted); }
+.sin-resultados { font-size: 11px; color: var(--muted); opacity: .85; margin: 0 0 4px; }
+.sin-resultados button { background: none; border: 0; padding: 0; color: inherit; font-size: 11px; text-decoration: underline dotted; cursor: pointer; }
 .estado-herr .parcial { color: var(--sepia); }
 .cobertura { font-size: 12px; margin: 2px 0 6px; }
 .cobertura summary { cursor: pointer; color: var(--sepia); }
@@ -337,3 +339,17 @@ dialog input[type=text] { width: 100%; height: 36px; border: none; border-bottom
 details.parecidas { margin-top: 10px; }
 details.parecidas > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .sin-inversa { margin-top: 8px; }
+
+/* Contexto de las pistas: qué es cada dato respecto a lo buscado y de dónde sale */
+.rel-lista { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.rel-item { border-left: 2px solid var(--sepia); padding-left: 8px; }
+.rel-cab { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rel-v { word-break: break-all; }
+.rel-ctx, .rel-mas { font-size: 12px; margin-top: 2px; }
+.rel-mas summary { cursor: pointer; color: var(--sepia); }
+.ctx a { white-space: nowrap; }
+.pista-ctx { font-size: 12px; }
+.panel-origen { font-size: 13px; margin: 4px 0 8px; padding: 6px 8px; border: 1px dashed var(--sepia); }
+.panel-origen .etiqueta { margin-right: 6px; }
+.conf-ctx { font-size: 13px; margin-top: 6px; }
+#form-consulta.resaltado { outline: 2px solid var(--sepia); outline-offset: 4px; transition: outline-color 1.5s; }

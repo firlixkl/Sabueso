@@ -1,0 +1,15 @@
+# Sabueso · ajustes para Windows (Docker Desktop)
+#
+# sabueso.ps1 lo añade solo encima de docker-compose.yml. No lo uses en Linux.
+# En Windows no existe /etc/localtime: la hora local se pasa con la variable TZ
+# (sabueso.ps1 la calcula a partir de la zona horaria de Windows).
+
+services:
+  web:
+    # Docker Desktop: la web se ejecuta como root dentro de su máquina virtual.
+    user: "0:0"
+    volumes: !override
+      - ./data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      TZ: ${SABUESO_TZ:-UTC}

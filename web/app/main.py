@@ -1,5 +1,6 @@
 """Sabueso · API y web local."""
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -9,10 +10,22 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ajustes, analisis, db, evidencias, imagenes, informe, runner
+from . import ajustes, analisis, db, evidencias, grafo, imagenes, informe, runner
 
 ESTATICOS = Path(__file__).resolve().parent.parent / "static"
-app = FastAPI(title="Sabueso", docs_url="/api/docs", redoc_url=None)
+
+
+@asynccontextmanager
+async def _ciclo(_app):
+    # Al arrancar: base de datos lista, búsquedas interrumpidas marcadas y restos borrados.
+    # (Sustituye a @app.on_event("startup"), que FastAPI ya da por obsoleto.)
+    db.con()
+    runner.recuperar_interrumpidas()
+    imagenes.limpiar_huerfanas()
+    yield
+
+
+app = FastAPI(title="Sabueso", docs_url="/api/docs", redoc_url=None, lifespan=_ciclo)
 
 
 @app.middleware("http")
@@ -21,13 +34,6 @@ async def sin_cache(request, call_next):
     if request.url.path.startswith("/api/"):
         r.headers["Cache-Control"] = "no-store"
     return r
-
-
-@app.on_event("startup")
-def arrancar():
-    db.con()
-    runner.recuperar_interrumpidas()
-    imagenes.limpiar_huerfanas()
 
 
 # ---------- Modelos ----------
@@ -46,6 +52,7 @@ class BusquedaNueva(BaseModel):
     datos: dict | None = None  # búsqueda por nombre: nombre, apellido1, apellido2, ciudad, empresa…
     herramientas: list[str] | None = None
     origen_hallazgo_id: int | None = None
+    contexto: dict | None = None  # al seguir una pista: qué es respecto a lo buscado, cargo, empresa, fuente…
 
 
 class HallazgoCambio(BaseModel):
@@ -83,13 +90,21 @@ def _hallazgos(caso_id, busqueda_id=None):
     if busqueda_id:
         sql += " AND b.id=?"
         args.append(busqueda_id)
-    hs = db.todas(sql + " ORDER BY h.orden", *args)
+    hs = _integras(db.todas(sql + " ORDER BY h.orden", *args))
     todas = db.todas("SELECT tipo, valor FROM busquedas WHERE caso_id=?", caso_id)
     if busqueda_id:  # la corroboración se calcula siempre con todo el caso
-        completo = _con_evidencia(analisis.enriquecer(db.todas(sql + " ORDER BY h.orden", caso_id), todas))
+        completo = _con_evidencia(analisis.enriquecer(_integras(db.todas(sql + " ORDER BY h.orden", caso_id)), todas))
         por_id = {h["id"]: h for h in completo}
         return [por_id[h["id"]] for h in hs]
     return _con_evidencia(analisis.enriquecer(hs, todas))
+
+
+def _integras(hs):
+    """Comprueba la huella de cada ficha con su contenido TAL COMO ESTÁ GUARDADO, antes de enriquecerla:
+    enriquecer() cambia las pistas (contexto, «ya buscado»…) y la huella dejaría de coincidir."""
+    for h in hs:
+        h["integra"] = evidencias.integra(h)
+    return hs
 
 
 def _con_evidencia(hs):
@@ -106,7 +121,6 @@ def _con_evidencia(hs):
         if v:
             v["archivo"], v["html"] = bool(v["archivo"]), bool(v["html"])  # la ruta no sale de la web
         h["evidencia"] = v
-        h["integra"] = evidencias.integra(h)
     return hs
 
 
@@ -208,12 +222,15 @@ def ver_caso(caso_id: int):
             " (SELECT COUNT(*) FROM hallazgos h WHERE h.ejecucion_id=e.id) n_hallazgos "
             "FROM ejecuciones e WHERE busqueda_id=? ORDER BY id", b["id"])
         for e in b["ejecuciones"]:
-            e["nombre"] = runner.HERRAMIENTAS[e["herramienta"]]["nombre"]
+            # Una herramienta que ya no existe (búsquedas de versiones antiguas) no rompe el caso.
+            e["nombre"] = runner.HERRAMIENTAS.get(e["herramienta"], {}).get("nombre", e["herramienta"])
             e["resultado_texto"] = RESULTADOS.get(e["resultado"] or _resultado_antiguo(e), "")
         b["n_hallazgos"] = db.una("SELECT COUNT(*) n FROM hallazgos h JOIN ejecuciones e ON e.id=h.ejecucion_id "
                                   "WHERE e.busqueda_id=? AND h.tipo!='tecnica'", b["id"])["n"]
         if b["origen_hallazgo_id"]:
-            o = db.una("SELECT orden, titulo FROM hallazgos WHERE id=?", b["origen_hallazgo_id"])
+            o = db.una("SELECT orden, titulo, url FROM hallazgos WHERE id=?", b["origen_hallazgo_id"])
+            if o and (b.get("extra") or {}).get("contexto"):
+                o["contexto"] = b["extra"]["contexto"]
             b["origen"] = o
         b["enlaces"] = analisis.enlaces_preparados(b)
         if b["tipo"] == "imagen":
@@ -305,12 +322,23 @@ def buscar(caso_id: int, d: BusquedaNueva):
             if error:
                 raise HTTPException(422, error)
             campos = analisis.separar_nombre(v)
+        if d.contexto:  # una persona que sale de una pista: su empresa y su cargo ayudan a afinar
+            campos = {**campos}
+            if not campos.get("empresa") and d.contexto.get("organizacion"):
+                campos["empresa"] = str(d.contexto["organizacion"])[:80]
+            if not campos.get("profesion") and d.contexto.get("cargo"):
+                campos["profesion"] = str(d.contexto["cargo"])[:80]
         error, extra, valor = analisis.datos_nombre(campos)
+        if error and d.contexto and not d.datos:  # si el contexto no pasa la validación, se busca sin él
+            error, extra, valor = analisis.datos_nombre(analisis.separar_nombre(analisis.normalizar("nombre", d.valor)))
     else:
         valor = analisis.normalizar(d.tipo, d.valor)
         error = analisis.validar(d.tipo, valor)
     if error:
         raise HTTPException(422, error)
+    contexto = analisis.limpiar_contexto(d.contexto) if d.origen_hallazgo_id else None
+    if contexto:
+        extra = {**(extra or {}), "contexto": contexto}
     return _crear_busqueda(caso_id, d.tipo, valor, extra, d.herramientas, d.origen_hallazgo_id)
 
 
@@ -474,6 +502,76 @@ def relacionados(caso_id: int):
     return analisis.relacionados(_hallazgos(caso_id), db.todas("SELECT tipo, valor FROM busquedas WHERE caso_id=?", caso_id))
 
 
+@app.get("/api/casos/{caso_id}/grafo")
+def grafo_caso(caso_id: int):
+    """Grafo de relaciones de todo el caso: nodos (datos) y aristas (cómo se relacionan)."""
+    _caso(caso_id)
+    return grafo.construir(db.todas("SELECT * FROM busquedas WHERE caso_id=? ORDER BY id", caso_id), _hallazgos(caso_id),
+                           _relaciones(caso_id))
+
+
+# ---------- Relaciones creadas a mano en el grafo ----------
+class RelacionNueva(BaseModel):
+    origen: str
+    origen_tipo: str
+    origen_valor: str
+    destino: str
+    destino_tipo: str
+    destino_valor: str
+    tipo: str
+    nota: str = ""
+
+
+class RelacionCambio(BaseModel):
+    tipo: str | None = None
+    nota: str | None = None
+
+
+def _relaciones(caso_id):
+    return db.todas("SELECT * FROM relaciones WHERE caso_id=? ORDER BY id", caso_id)
+
+
+def _limpio(v, maximo, campo):
+    v = " ".join(str(v or "").split()) if campo != "nota" else str(v or "").strip()
+    if len(v) > maximo:
+        raise HTTPException(422, f"«{campo}» es demasiado largo (máximo {maximo} caracteres).")
+    return v
+
+
+@app.post("/api/casos/{caso_id}/relaciones", status_code=201)
+def crear_relacion(caso_id: int, d: RelacionNueva):
+    _caso(caso_id)
+    v = {k: _limpio(getattr(d, k), 300, k) for k in ("origen", "origen_tipo", "origen_valor", "destino", "destino_tipo", "destino_valor")}
+    tipo, nota = _limpio(d.tipo, 60, "tipo"), _limpio(d.nota, 1000, "nota")
+    if not all(v.values()) or not tipo:
+        raise HTTPException(422, "Faltan los dos datos o el tipo de relación.")
+    if v["origen"] == v["destino"]:
+        raise HTTPException(422, "Elige dos datos distintos.")
+    rid = db.ejecutar("INSERT INTO relaciones (caso_id, origen, origen_tipo, origen_valor, destino, destino_tipo, destino_valor, "
+                      "tipo, nota, creado) VALUES (?,?,?,?,?,?,?,?,?,?)", caso_id, v["origen"], v["origen_tipo"], v["origen_valor"],
+                      v["destino"], v["destino_tipo"], v["destino_valor"], tipo, nota, db.ahora())
+    return db.una("SELECT * FROM relaciones WHERE id=?", rid)
+
+
+@app.patch("/api/relaciones/{relacion_id}")
+def cambiar_relacion(relacion_id: int, d: RelacionCambio):
+    if not db.una("SELECT id FROM relaciones WHERE id=?", relacion_id):
+        raise HTTPException(404, "La relación no existe.")
+    if d.tipo is not None:
+        tipo = _limpio(d.tipo, 60, "tipo")
+        if not tipo:
+            raise HTTPException(422, "Falta el tipo de relación.")
+        db.ejecutar("UPDATE relaciones SET tipo=?, editado=? WHERE id=?", tipo, db.ahora(), relacion_id)
+    if d.nota is not None:
+        db.ejecutar("UPDATE relaciones SET nota=?, editado=? WHERE id=?", _limpio(d.nota, 1000, "nota"), db.ahora(), relacion_id)
+    return db.una("SELECT * FROM relaciones WHERE id=?", relacion_id)
+
+
+@app.delete("/api/relaciones/{relacion_id}", status_code=204)
+def borrar_relacion(relacion_id: int):
+    db.ejecutar("DELETE FROM relaciones WHERE id=?", relacion_id)
+
+
 @app.patch("/api/hallazgos/{hallazgo_id}")
 def marcar(hallazgo_id: int, d: HallazgoCambio):
     if not db.una("SELECT id FROM hallazgos WHERE id=?", hallazgo_id):
@@ -523,7 +621,7 @@ def recapturar(hallazgo_id: int):
     if v["estado"] in ("pendiente", "capturando"):
         return {"estado": v["estado"]}
     if not runner.captura_disponible():
-        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura (sabueso.bat construir captura en Windows)")
     # Una nueva captura no borra la anterior hasta que la sustituye.
     db.ejecutar("UPDATE evidencias SET estado='pendiente', error=NULL WHERE hallazgo_id=?", hallazgo_id)
     runner.capturar([hallazgo_id])
@@ -535,7 +633,7 @@ def capturar_caso(caso_id: int):
     """Captura las fichas del caso que aún no tienen captura (o cuya captura falló)."""
     _caso(caso_id)
     if not runner.captura_disponible():
-        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura (sabueso.bat construir captura en Windows)")
     # Fichas anteriores a las capturas: se les crea su registro de evidencia.
     for h in db.todas("SELECT id, url FROM hallazgos WHERE caso_id=? AND id NOT IN (SELECT hallazgo_id FROM evidencias)",
                       caso_id):
@@ -575,7 +673,7 @@ def informe_pdf(caso_id: int, pendientes: bool = True, descartados: bool = False
             if incluida and v.get("tipo") != "documento":
                 v["imagen"] = informe.miniatura(evidencias.ruta(fila["archivo"]))
     pdf = informe.generar(caso, hs, pendientes=pendientes, descartados=descartados,
-                          relacionados=analisis.relacionados(hs, caso["busquedas"]))
+                          relacionados=analisis.relacionados(hs, caso["busquedas"]), relaciones=_relaciones(caso_id))
     nombre = f"Sabueso_{caso['numero']}.pdf"
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})

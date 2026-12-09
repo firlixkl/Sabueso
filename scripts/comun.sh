@@ -4,7 +4,7 @@
 
 COMPOSE_MIN="2.24.0"        # env_file con «required» necesita Compose 2.24 o superior
 COMPOSE_DESCARGA="v2.40.3"  # versión que se descarga si el sistema no trae una válida
-DISCO_MIN_GB=4              # espacio libre recomendado para construir las imágenes
+DISCO_MIN_GB=8              # espacio libre recomendado para construir las imágenes (ocupan unos 3 GB más la caché de construcción)
 HERRAMIENTAS="maigret sherlock whatsmyname holehe ghunt h8mail filtraciones perfiles buscaweb phoneinfoga ignorant nombre captura imagen empresa dominio correos"
 SERVICIOS="web searxng"        # lo que queda encendido: la web y el buscador local (búsqueda por nombre y de empresas)
 SOCKET=/var/run/docker.sock
@@ -83,8 +83,9 @@ dc() { if [ -f config/credenciales.env ]; then docker compose --env-file config/
 
 puerto() {
   local p=""
-  p="$(grep -E '^SABUESO_PUERTO=' config/credenciales.env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')" || true
-  echo "${p:-8000}"
+  p="$(grep -E '^SABUESO_PUERTO=' config/credenciales.env 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d "[:space:]\"'")" || true
+  case "$p" in ''|*[!0-9]*) p=8000 ;; esac   # vacío o no numérico: el de siempre
+  echo "$p"
 }
 
 FALLIDAS=""

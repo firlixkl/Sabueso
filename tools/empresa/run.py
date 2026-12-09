@@ -26,7 +26,8 @@ from sabueso_out import consultada, emitir, entidad, item, log, no_consultada, r
 import borme  # noqa: E402
 
 FUENTES = {"borme": "Registro mercantil (BORME)", "directorios": "Directorios de empresas",
-           "opencorporates": "OpenCorporates"}
+           "opencorporates": "OpenCorporates", "redes": "Redes sociales de la empresa",
+           "sanciones": "Listas de sanciones (UE, ONU, OFAC)"}
 FUENTE = os.environ.get("SABUESO_FUENTE", "borme")
 H = FUENTES.get(FUENTE, "Empresa")
 SEARXNG = os.environ.get("SEARXNG_URL", "http://sabueso-searxng:8080").rstrip("/")
@@ -42,7 +43,9 @@ NO_OFICIAL = DIRECTORIOS + ("boe.es", "linkedin.com", "facebook.com", "instagram
                             "indeed.com", "infojobs.net", "trustpilot.com", "yelp.es", "tripadvisor.es")
 
 # ---------- entrada ----------
-if len(sys.argv) < 3 or sys.argv[1] != "empresa":
+# Las listas de sanciones también se consultan desde la búsqueda por nombre (personas).
+TIPO = sys.argv[1] if len(sys.argv) > 1 else ""
+if len(sys.argv) < 3 or TIPO not in ("empresa", "nombre") or (TIPO == "nombre" and FUENTE != "sanciones"):
     emitir(H, error="Uso: run.py empresa <denominación o CIF> [json]")
     sys.exit(2)
 ENTRADA = " ".join(sys.argv[2].split())
@@ -69,7 +72,7 @@ def cif_valido(cif):
     return ctrl in (str(digito), letra)
 
 
-m = CIF_RE.fullmatch(ENTRADA.upper().replace(" ", "")) if len(ENTRADA) <= 12 else None
+m = CIF_RE.fullmatch(ENTRADA.upper().replace(" ", "")) if len(ENTRADA) <= 12 and TIPO == "empresa" else None
 CIF = "".join(m.groups()) if m else None
 NOMBRE = None if CIF else ENTRADA
 avisos = []
@@ -108,8 +111,9 @@ def buscar(consultas):
                 break
             except urllib.error.URLError as e:
                 log(f"{q}: {e}")
-                if isinstance(getattr(e, "reason", None), ConnectionRefusedError) or "Name or service" in str(e):
-                    emitir(H, error="El buscador local (SearXNG) no responde. Arráncalo con ./sabueso.sh arrancar "
+                if isinstance(getattr(e, "reason", None), ConnectionRefusedError) or re.search(
+                    r"Name or service|name resolution|No address associated", str(e)):
+                    emitir(H, error="El buscador local (SearXNG) no responde. Arráncalo con ./sabueso.sh arrancar (sabueso.bat arrancar en Windows) "
                                     "y vuelve a intentarlo.")
                     sys.exit(0)
                 if intento:
@@ -167,15 +171,41 @@ def tipo_relacion(cargo):
     return "cargo_en"
 
 
-def persona_o_empresa(nombre_borme):
-    """Un cargo puede ser una persona o otra sociedad (administrador persona jurídica)."""
+# Abreviaturas de cargos del BORME → texto legible para las pistas
+CARGOS_LEGIBLES = [
+    (r"adm\.?\s*unic", "Administrador único"), (r"adm\.?\s*solid", "Administrador solidario"),
+    (r"adm\.?\s*manc", "Administrador mancomunado"), (r"cons\.?\s*del", "Consejero delegado"),
+    (r"presid", "Presidente"), (r"vicepres", "Vicepresidente"), (r"secre", "Secretario"),
+    (r"vsecr|vicesecr", "Vicesecretario"), (r"consej|^cons\b|miem", "Consejero"), (r"apo", "Apoderado"),
+    (r"liquid", "Liquidador"), (r"aud", "Auditor"), (r"socio", "Socio único"), (r"^adm", "Administrador"),
+]
+
+
+def cargo_legible(cargo):
+    c = borme.sin_tildes(cargo or "").lower().strip()
+    for patron, texto in CARGOS_LEGIBLES:
+        if re.search(patron, c):
+            return texto
+    return (cargo or "").strip() or "Cargo"
+
+
+def persona_o_empresa(nombre_borme, cargo=None, empresa=None, url=None, fecha=None, hasta=None, segun="BORME"):
+    """Un cargo puede ser una persona o otra sociedad (administrador persona jurídica).
+
+    La pista lleva su contexto: qué cargo tiene, en qué empresa, desde cuándo y dónde se publicó."""
+    ctx = {"relacion": cargo_legible(cargo) if cargo else None, "cargo": cargo_legible(cargo) if cargo else None,
+           "organizacion": empresa,
+           "fuente": url, "fecha": fecha, "hasta": hasta, "segun": segun}
+    ctx = {k: v for k, v in ctx.items() if v}
+    if cargo and hasta:
+        ctx["relacion"] += " (cesado)"
     if borme.es_sociedad(nombre_borme):
         return ent_empresa(nombre_borme), {"tipo": "empresa", "valor": nombre_borme,
-                                           "motivo": "Sociedad con cargo en la empresa (BORME)"}
+                                           "motivo": f"Sociedad con cargo en la empresa ({segun})", **ctx}
     legible = borme.nombre_persona(nombre_borme)
     return (entidad("persona", legible, borme=nombre_borme),
             {"tipo": "nombre", "valor": legible,
-             "motivo": f"Cargo en el BORME como «{nombre_borme}» (revisa nombre y apellidos)"})
+             "motivo": f"Cargo en el {segun} como «{nombre_borme}» (revisa nombre y apellidos)", **ctx})
 
 
 # ---------- Fuente: BORME ----------
@@ -261,7 +291,11 @@ def fuente_borme():
             rels.append(relacion(id_empresa(a["empresa"]), id_emp, "antes_llamada", fecha=a["fecha"]))
         lineas = []
         for c in a["cargos"]:
-            ent, pista = persona_o_empresa(c["persona"])
+            ent, pista = persona_o_empresa(c["persona"], c["cargo"] if c["tipo"] == "nombramiento" else None,
+                                           a["empresa"], a["url"], a["fecha"])
+            if c["tipo"] != "nombramiento":
+                pista.update(relacion=f"Cese como {cargo_legible(c['cargo']).lower()}", cargo=cargo_legible(c["cargo"]),
+                             organizacion=a["empresa"], fuente=a["url"], fecha=a["fecha"])
             ents.append(ent)
             if pista["valor"] not in {p["valor"] for p in pistas}:
                 pistas.append(pista)
@@ -284,7 +318,8 @@ def fuente_borme():
             resumen_datos["constitucion"] = a["fecha"]
         if a.get("nueva_denominacion"):
             pistas.append({"tipo": "empresa", "valor": a["nueva_denominacion"].title(),
-                           "motivo": "Nueva denominación de la empresa (BORME)"})
+                           "motivo": "Nueva denominación de la empresa (BORME)",
+                           "relacion": f"Nuevo nombre de {a['empresa']}", "fuente": a["url"], "fecha": a["fecha"]})
             rels.append(relacion(id_empresa(a["empresa"]), id_empresa(a["nueva_denominacion"]), "ahora_llamada",
                                  fecha=a["fecha"]))
             ents.append(ent_empresa(a["nueva_denominacion"]))
@@ -329,15 +364,23 @@ def fuente_borme():
         txt.append("\nOjo: solo se leen los BORME que encuentra el buscador. Puede faltar algún acto; "
                    "contrástalo con las búsquedas preparadas (BOE, librebor).")
         pistas = []
+        url_de = {}
+        for a in asientos:
+            for c in a["cargos"]:
+                url_de.setdefault((c["cargo"], c["persona"]), a["url"])
         for c in vig + ant:
-            _, p = persona_o_empresa(c["persona"])
+            _, p = persona_o_empresa(c["persona"], c["cargo"], principal, url_de.get((c["cargo"], c["persona"])),
+                                     c.get("desde"), c.get("hasta"))
             if p["valor"] not in {x["valor"] for x in pistas}:
                 pistas.append(p)
         web = resumen_datos.get("web")
+        url_de_web = next((x["url"] for x in reversed(asientos) if x.get("web")), None)
         if web:
             d = dominio_de(web if "://" in web else "http://" + web)
             if "." in d:
-                pistas.append({"tipo": "dominio", "valor": d, "motivo": "Web declarada en el BORME"})
+                pistas.append({"tipo": "dominio", "valor": d, "motivo": "Web declarada en el BORME",
+                               "relacion": "Web oficial declarada en el BORME", "organizacion": principal,
+                               "fuente": url_de_web, "fecha": resumen_datos.get("web_fecha")})
                 ents_total.append(entidad("dominio", d))
                 rels_total.append(relacion(id_emp, f"dominio:{d}", "web_de"))
         items.insert(0, item("registro", f"{principal} · registro mercantil", "\n".join(txt), confianza=92,
@@ -444,10 +487,12 @@ def fuente_directorios():
     if nombre:
         txt.insert(0, f"Denominación: {nombre}")
         if CIF:
-            pistas.append({"tipo": "empresa", "valor": nombre, "motivo": f"Denominación del CIF {CIF} en directorios"})
+            pistas.append({"tipo": "empresa", "valor": nombre, "motivo": f"Denominación del CIF {CIF} en directorios",
+                           "relacion": f"Nombre de la empresa con CIF {CIF}"})
     for w, n in webs.most_common(3):
         txt.append(f"Posible web oficial: {w} ({n} resultados)")
-        pistas.append({"tipo": "dominio", "valor": w, "motivo": "Posible web oficial (el dominio lleva su nombre)"})
+        pistas.append({"tipo": "dominio", "valor": w, "motivo": "Posible web oficial (el dominio lleva su nombre)",
+                       "relacion": "Posible web oficial", "organizacion": nombre or cif})
     if nombre:
         ents.append(ent_empresa(nombre, cif=cif))
         for w, _ in webs.most_common(3):
@@ -498,7 +543,11 @@ def fuente_opencorporates():
         for o in [x["officer"] for x in full.get("officers") or []][:40]:
             fin = f" → {o['end_date']}" if o.get("end_date") else ""
             detalle.append(f"  · {o.get('position', 'cargo')}: {o.get('name')} ({o.get('start_date') or '?'}{fin})")
-            ent, p = persona_o_empresa(o.get("name", "").upper())
+            if not (o.get("name") or "").strip():
+                continue
+            ent, p = persona_o_empresa(o["name"].upper(), o.get("position"), c["name"],
+                                       c.get("opencorporates_url"), o.get("start_date"), o.get("end_date"),
+                                       segun="OpenCorporates")
             ents.append(ent)
             rels.append(relacion(ent["id"], id_empresa(c["name"]), tipo_relacion(o.get("position", "")),
                                  cargo=o.get("position"), desde=o.get("start_date"), hasta=o.get("end_date"),
@@ -512,8 +561,147 @@ def fuente_opencorporates():
     return items, []
 
 
+# ---------- Fuente: redes sociales ----------
+REDES_EMPRESA = {
+    "LinkedIn": ("linkedin.com", re.compile(r"linkedin\.com/(company|school|showcase)/([^/?#]+)", re.I)),
+    "Facebook": ("facebook.com", re.compile(r"facebook\.com/(?!sharer|share|groups|events|watch|photo|story|permalink|people/[^/]+/\d)"
+                                            r"(?:pg/|pages/[^/]+/)?([A-Za-z0-9.\-]{3,80})", re.I)),
+    "Instagram": ("instagram.com", re.compile(r"instagram\.com/(?!p/|reel|explore|stories)([A-Za-z0-9._]{2,30})", re.I)),
+    "X (Twitter)": ("x.com", re.compile(r"(?:x|twitter)\.com/(?!intent|share|search|hashtag|i/)([A-Za-z0-9_]{2,15})(?:[/?#]|$)", re.I)),
+    "YouTube": ("youtube.com", re.compile(r"youtube\.com/(?:@([A-Za-z0-9._\-]{2,60})|c/([^/?#]+)|channel/([^/?#]+)|user/([^/?#]+))", re.I)),
+    "TikTok": ("tiktok.com", re.compile(r"tiktok\.com/@([A-Za-z0-9._]{2,30})(?:[/?#]|$)", re.I)),
+}
+
+
+def cuenta_de(url):
+    """(red, usuario) de la URL de un perfil (no de una publicación)."""
+    for red, (_, rx) in REDES_EMPRESA.items():
+        m = rx.search(url)
+        if m:
+            usuario = next(g for g in m.groups()[::-1] if g) if red != "LinkedIn" else m.group(2)
+            return red, urllib.parse.unquote(usuario).strip("/")
+    return None, None
+
+
+def fuente_redes():
+    nombre = NOMBRE or ENTRADA
+    nucleo = borme.nucleo(nombre)
+    qs = [f'"{nucleo}" site:{dom}' for dom, _ in REDES_EMPRESA.values()] + [f'"{nucleo}" site:twitter.com']
+    res = buscar(qs)
+    vistas, items = set(), []
+    for u, r in res.items():
+        red, usuario = cuenta_de(u)
+        if not red:
+            continue
+        texto = f"{r.get('title') or ''} {r.get('content') or ''}"
+        if not menciona(texto, nombre):
+            continue
+        clave = (red, usuario.lower())
+        if clave in vistas:
+            continue
+        vistas.add(clave)
+        exacta = borme.normal(nombre) in borme.normal(texto)
+        pistas = [] if red == "LinkedIn" else [{"tipo": "alias", "valor": usuario, "motivo": f"Usuario de la empresa en {red}",
+                                                    "relacion": f"Cuenta de la empresa en {red}", "organizacion": nombre,
+                                                    "fuente": u}]
+        items.append(item("perfil", f"{red}: {usuario} · {(r.get('title') or '')[:120]}", (r.get("content") or "")[:500],
+                          url=u, fuentes=[u, f"Búsqueda: {r['consulta']}"], confianza=65 if exacta else 50,
+                          publicado_por=f"Titular de la cuenta de {red}", pistas=pistas,
+                          datos={"sitio": red, "alias": usuario, "empresa": nombre,
+                                 "entidades": [ent_empresa(nombre), entidad("cuenta", f"{red}/{usuario}", red=red, alias=usuario)],
+                                 "relaciones": [relacion(f"cuenta:{red}/{usuario}", id_empresa(nombre), "cuenta_de",
+                                                         segun="buscador")]}))
+    avisos.insert(0, f"{len(qs)} búsquedas: {len(res)} resultados, {len(items)} perfiles que nombran a la empresa. "
+                     "Para las cuentas que enlaza su propia web, busca el dominio (fuente «Web actual»).")
+    return items, []
+
+
+# ---------- Fuente: listas de sanciones ----------
+# Listas oficiales tal como las publica OpenSanctions (mismo formato para las tres, CC BY-NC 4.0).
+LISTAS = {"eu_fsf": "Unión Europea (sanciones financieras)", "un_sc_sanctions": "ONU (Consejo de Seguridad)",
+          "us_ofac_sdn": "EE. UU. (OFAC, lista SDN)"}
+LISTA_URL = "https://data.opensanctions.org/datasets/latest/{}/targets.simple.csv"
+
+
+def norm_sancion(t, empresa):
+    t = borme.nucleo(t) if empresa else " ".join(re.sub(r"[^A-Z0-9 ]+", " ", borme.sin_tildes(t).upper()).split())
+    return t
+
+
+def coincide(buscado, candidato, empresa):
+    """«exacta», «exacta (otro orden)», «parcial» o None."""
+    if not candidato:
+        return None
+    c = norm_sancion(candidato, empresa)
+    if c == buscado:
+        return "exacta"
+    tb, tc = set(buscado.split()), set(c.split())
+    if not empresa and tb == tc:
+        return "exacta (otro orden)"
+    if len(tb) >= 2 and tb <= tc and len(tc) - len(tb) <= 2:
+        return "parcial"
+    return None
+
+
+def fuente_sanciones():
+    import csv
+    import io
+    csv.field_size_limit(10_000_000)
+    empresa = TIPO == "empresa"
+    if TIPO == "nombre":  # «Nombre Apellido1 Apellido2» tal cual llega
+        nombre = ENTRADA
+    else:
+        nombre = NOMBRE
+    if not nombre:
+        return None, ["Con un CIF no se puede buscar en las listas de sanciones: busca por la denominación."]
+    buscado = norm_sancion(nombre, empresa)
+    esquemas = {"Organization", "Company", "LegalEntity", "PublicBody"} if empresa else {"Person"}
+    items, revisadas = [], []
+    for ds, rotulo in LISTAS.items():
+        try:
+            contenido = pedir(LISTA_URL.format(ds), timeout=120, accept="text/csv").decode("utf-8", "replace")
+            consultada()
+        except Exception as e:  # noqa: BLE001
+            no_consultada(rotulo, str(e)[:150])
+            continue
+        n = 0
+        for f in csv.DictReader(io.StringIO(contenido)):
+            n += 1
+            if f.get("schema") not in esquemas:
+                continue
+            nombres = [f.get("name") or ""] + [a for a in (f.get("aliases") or "").split(";") if a]
+            orden = {"exacta": 0, "exacta (otro orden)": 1, "parcial": 2}
+            tipo = min((t for t in (coincide(buscado, x, empresa) for x in nombres) if t), key=orden.get, default=None)
+            if not tipo:
+                continue
+            url = f"https://www.opensanctions.org/entities/{f.get('id')}/"
+            detalle = [f"Lista: {rotulo}", f"Nombre en la lista: {f.get('name')}", f"Coincidencia: {tipo}"]
+            alias = [a for a in (f.get("aliases") or "").split(";") if a][:8]
+            for k, rot in (("birth_date", "Fecha de nacimiento"), ("countries", "Países"), ("addresses", "Direcciones"),
+                           ("identifiers", "Identificadores"), ("sanctions", "Sanción"), ("first_seen", "En la lista desde")):
+                if f.get(k):
+                    detalle.append(f"{rot}: {f[k][:400]}")
+            if alias:
+                detalle.append("Otros nombres: " + "; ".join(alias))
+            detalle.append("Compruébalo: una coincidencia de nombre no prueba que sea la misma " + ("empresa." if empresa else "persona."))
+            ent = ent_empresa(nombre) if empresa else entidad("persona", nombre)
+            items.append(item("sancion", f"⚠ En la lista de sanciones {rotulo.split(' (')[0]}: {f.get('name')}", "\n".join(detalle),
+                              url=url, fuentes=[url, LISTA_URL.format(ds)], confianza=88 if tipo.startswith("exacta") else 40,
+                              publicado_por=rotulo + " (vía OpenSanctions)",
+                              datos={"lista": ds, "coincidencia": tipo, "id": f.get("id"), "esquema": f.get("schema"),
+                                     "entidades": [ent, entidad("organizacion", rotulo, papel="lista de sanciones")],
+                                     "relaciones": [relacion(ent["id"], f"organizacion:{rotulo}", "sancionada_en",
+                                                             coincidencia=tipo, desde=f.get("first_seen"))]}))
+        revisadas.append(f"{rotulo} ({n} entradas)")
+    if revisadas:
+        avisos.insert(0, f"Listas revisadas el {time.strftime('%d/%m/%Y')}: " + "; ".join(revisadas) + ". "
+                         + ("Ninguna coincidencia." if not items else f"{len(items)} coincidencias: revísalas una a una."))
+    return items, []
+
+
 try:
-    funcion = {"borme": fuente_borme, "directorios": fuente_directorios, "opencorporates": fuente_opencorporates}[FUENTE]
+    funcion = {"borme": fuente_borme, "directorios": fuente_directorios, "opencorporates": fuente_opencorporates,
+               "redes": fuente_redes, "sanciones": fuente_sanciones}[FUENTE]
     items, mas = funcion()
     if items is None:
         emitir(H, avisos=avisos, error=mas[0])

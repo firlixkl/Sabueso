@@ -86,6 +86,16 @@ def _ip_privada(host):
     return False
 
 
+class _SoloPublicas(urllib.request.HTTPRedirectHandler):
+    """Sigue las redirecciones solo hacia direcciones públicas (una URL pública no puede llevar a la red local)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urlparse(newurl)
+        if u.scheme not in ("http", "https") or _ip_privada(u.hostname or ""):
+            raise ValueError("La URL redirige a una dirección local o privada.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def descargar(url):
     """Descarga la imagen de una URL (como máximo 25 MB). Devuelve (bytes, nombre)."""
     u = urlparse(url or "")
@@ -97,7 +107,7 @@ def descargar(url):
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
         "Accept": "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5"})
     try:
-        with urllib.request.urlopen(pet, timeout=25) as r:  # noqa: S310 (solo http/https, comprobado arriba)
+        with urllib.request.build_opener(_SoloPublicas).open(pet, timeout=25) as r:  # noqa: S310 (solo http/https)
             datos = r.read(MAX_BYTES + 1)
     except Exception as e:  # noqa: BLE001
         raise ValueError(f"No se pudo descargar la imagen: {str(e)[:200]}") from e

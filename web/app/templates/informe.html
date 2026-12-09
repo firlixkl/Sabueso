@@ -152,18 +152,37 @@ img.captura { display: block; max-width: 100%; max-height: 90mm; margin-top: 3mm
   <p class="muted">Alias, correos, teléfonos y nombres que aparecen en las fichas no descartadas de cada búsqueda,
   con las herramientas que los respaldan. Que un dato aparezca aquí no prueba que sea de la misma persona.</p>
   {% for b in caso.busquedas|reverse %}{% set r = relacionados.get(b.id) %}
-  {% if r and (r.alias or r.correo or r.telefono or r.nombre) %}
+  {% if r and (r.alias or r.correo or r.telefono or r.nombre or r.empresa or r.dominio) %}
   <h3>{{ TIPOS.get(b.tipo, b.tipo) }}: {% if b.tipo == 'imagen' %}{{ (b.extra or {}).nombre }}{% else %}{{ b.valor }}{% endif %}</h3>
   <table>
-    <tr><th>Tipo</th><th>Valor</th><th>Herramientas</th><th>Fichas</th><th>¿Buscado?</th></tr>
-    {% for t, nombre_t in [("nombre", "Nombre"), ("alias", "Alias"), ("correo", "Correo"), ("telefono", "Teléfono")] %}
-    {% for e in r[t] %}
-    <tr><td>{{ nombre_t }}</td><td>{{ e.valor }}</td><td>{{ e.herramientas|join(', ') }}</td>
+    <tr><th>Tipo</th><th>Valor</th><th>Relación y fuente</th><th>Herramientas</th><th>Fichas</th><th>¿Buscado?</th></tr>
+    {% for t, nombre_t in [("nombre", "Nombre"), ("empresa", "Empresa"), ("dominio", "Dominio"), ("alias", "Alias"), ("correo", "Correo"), ("telefono", "Teléfono")] %}
+    {% for e in r[t] or [] %}
+    <tr><td>{{ nombre_t }}</td><td>{{ e.valor }}</td>
+      <td>{% for c in (e.contextos or [])[:3] %}{{ c.relacion or c.motivo }}{% if c.cargo and c.cargo not in (c.relacion or '') %} · {{ c.cargo }}{% endif %}{% if c.organizacion and c.organizacion not in (c.relacion or '') %} · {{ c.organizacion }}{% endif %}{% if c.fecha %} ({{ c.fecha }}){% endif %}{% if c.fuente %}<br><span class="muted">{{ c.fuente }}</span>{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+      <td>{{ e.herramientas|join(', ') }}</td>
       <td>{% for o in e.fichas[:8] %}{{ '%03d'|format(caso.id) }}-{{ o }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
       <td>{% if t == 'nombre' %}—{% elif e.ya_buscado %}Sí{% else %}No{% endif %}</td></tr>
     {% endfor %}{% endfor %}
   </table>
   {% endif %}{% endfor %}
+</section>
+{% endif %}
+
+{% if relaciones %}
+<section class="salto">
+  <h2>Relaciones establecidas por el investigador</h2>
+  <p class="muted">Vínculos entre datos del caso que ha creado a mano quien investiga, con su justificación. Son una
+  conclusión del analista, no un resultado de las herramientas.</p>
+  <table>
+    <tr><th>Desde</th><th>Relación</th><th>Hasta</th><th>Por qué</th><th>Fecha</th></tr>
+    {% for r in relaciones %}
+    <tr><td>{{ r.origen_valor }}<br><span class="muted">{{ r.origen_tipo }}</span></td><td><b>{{ r.tipo }}</b></td>
+      <td>{{ r.destino_valor }}<br><span class="muted">{{ r.destino_tipo }}</span></td>
+      <td style="white-space: pre-wrap;">{{ r.nota }}</td>
+      <td>{{ r.creado|fecha }}{% if r.editado %}<br><span class="muted">editada {{ r.editado|fecha }}</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
 </section>
 {% endif %}
 

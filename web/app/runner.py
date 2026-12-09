@@ -82,10 +82,15 @@ EMPRESA = {
                     "y posible web oficial.", RED_BUSCADOR, 300),
     "opencorporates": ("OpenCorporates", "Datos registrales y cargos desde la API de OpenCorporates (necesita token).",
                        None, 200),
+    "redes": ("Redes sociales", "Perfiles de la empresa en LinkedIn, Facebook, Instagram, X, YouTube y TikTok "
+              "(buscador local).", RED_BUSCADOR, 300),
+    "sanciones": ("Listas de sanciones", "Comprueba si aparece en las listas de sanciones de la UE, la ONU y OFAC "
+                  "(EE. UU.). También en la búsqueda por nombre.", None, 300),
 }
 for _f, (_n, _d, _red, _t) in EMPRESA.items():
     HERRAMIENTAS[f"empresa_{_f}"] = {"nombre": _n, "tipos": ["empresa"], "timeout": _t, "descripcion": _d,
                                      "imagen": "sabueso/empresa:latest", "red": _red, "fijo": {"SABUESO_FUENTE": _f}}
+HERRAMIENTAS["empresa_sanciones"]["tipos"] = ["empresa", "nombre"]
 HERRAMIENTAS["empresa_opencorporates"].update(entorno=["OPENCORPORATES_"], requiere="Necesita un token de OpenCorporates")
 # Búsqueda por dominio: una imagen (sabueso/dominio) con tres fuentes, sin pasar por el buscador.
 DOMINIO = {
@@ -95,6 +100,10 @@ DOMINIO = {
             "(Google, Microsoft, Meta…). De cada IP, su red y su dueño.", 200),
     "subdominios": ("Subdominios", "Subdominios que aparecen en los certificados públicos (crt.sh y Cert Spotter) "
                     "y cuáles siguen activos.", 400),
+    "web": ("Web actual", "Lee la portada, el aviso legal y el contacto: redes sociales enlazadas, titular, CIF, "
+            "correos y teléfonos.", 200),
+    "historico": ("Histórico (Wayback)", "Desde cuándo existe la web y sus copias antiguas en Internet Archive: "
+                  "titular, correos, teléfonos y redes que tenía antes.", 400),
 }
 for _f, (_n, _d, _t) in DOMINIO.items():
     HERRAMIENTAS[f"dominio_{_f}"] = {"nombre": _n, "tipos": ["dominio"], "timeout": _t, "descripcion": _d,
@@ -150,7 +159,7 @@ def _buscador_listo():
     try:
         ct = cliente().containers.get(CONTENEDOR_BUSCADOR)
     except NotFound:
-        raise RuntimeError("El buscador local (SearXNG) no está instalado. Ejecuta ./sabueso.sh arrancar "
+        raise RuntimeError("El buscador local (SearXNG) no está instalado. Ejecuta ./sabueso.sh arrancar (sabueso.bat arrancar en Windows) "
                            "para crearlo y vuelve a buscar.")
     if ct.status != "running":
         ct.start()
@@ -221,14 +230,19 @@ def _ejecutar(ejecucion_id: int):
                "JOIN busquedas b ON b.id = e.busqueda_id WHERE e.id = ?", ejecucion_id)
     if not e:
         return  # se borró antes de empezar
-    h = HERRAMIENTAS[e["herramienta"]]
+    h = HERRAMIENTAS.get(e["herramienta"])
+    if not h:
+        _fallo(ejecucion_id, f"La herramienta «{e['herramienta']}» ya no existe en esta versión de Sabueso.")
+        return
     args = [e["tipo"], e["valor"]]
     archivo = None
     if h.get("archivo"):  # búsqueda por imagen: la herramienta recibe la ruta de la copia
         archivo = imagenes.de_busqueda({**e, "id": e["busqueda_id"]})
         args = [e["tipo"], f"/entrada/{e['valor']}.{(e.get('extra') or {}).get('ext', 'img')}"]
-    if e.get("extra"):
-        args.append(json.dumps(e["extra"], ensure_ascii=False))
+    # El contexto de la pista de origen es para la persona, no para la herramienta.
+    extra = {k: v for k, v in (e.get("extra") or {}).items() if k != "contexto"}
+    if extra:
+        args.append(json.dumps(extra, ensure_ascii=False))
     fijo = "".join(f"-e {k}={v} " for k, v in h.get("fijo", {}).items())
     red = "--network none " if h.get("sin_red") else f"--network {h['red']} " if h.get("red") else ""
     copia = f"-v data/imagenes/{e['caso_id']}/{os.path.basename(args[1])}:{args[1]}:ro " if archivo else ""
@@ -242,7 +256,7 @@ def _ejecutar(ejecucion_id: int):
         hermanas = db.todas("SELECT herramienta FROM ejecuciones WHERE busqueda_id=?", e["busqueda_id"])
         entorno["SABUESO_FUENTES_ACTIVAS"] = ",".join(
             HERRAMIENTAS[x["herramienta"]]["fijo"]["SABUESO_FUENTE"] for x in hermanas
-            if HERRAMIENTAS.get(x["herramienta"], {}).get("fijo"))
+            if HERRAMIENTAS.get(x["herramienta"], {}).get("fijo", {}).get("SABUESO_FUENTE"))
     try:
         if h.get("red"):
             _buscador_listo()
@@ -267,7 +281,7 @@ def _ejecutar(ejecucion_id: int):
         r = json.loads(linea[len(MARCA):])
         _guardar(e, r, registro, evidencias.sha256(linea.encode("utf-8")))
     except ImageNotFound:
-        _fallo(ejecucion_id, f"La imagen {h['imagen']} no está construida. Ejecuta ./sabueso.sh construir")
+        _fallo(ejecucion_id, f"La imagen {h['imagen']} no está construida. Ejecuta ./sabueso.sh construir (sabueso.bat construir en Windows)")
     except Exception as ex:  # noqa: BLE001
         msg = str(ex)
         if "Read timed out" in msg or "timed out" in msg.lower():
@@ -317,7 +331,7 @@ def _guardar(e, r, registro, salida_sha256=None):
         for it in r.get("items", []):
             orden += 1
             f = {"caso_id": e["caso_id"], "ejecucion_id": e["id"], "orden": orden,
-                 "herramienta": HERRAMIENTAS[e["herramienta"]]["nombre"], "tipo": it.get("tipo", "dato"),
+                 "herramienta": HERRAMIENTAS.get(e["herramienta"], {}).get("nombre", e["herramienta"]), "tipo": it.get("tipo", "dato"),
                  "titulo": (it.get("titulo") or "")[:500], "detalle": (it.get("detalle") or "")[:4000],
                  "url": it.get("url"), "fuentes": it.get("fuentes") or [],
                  "publicado_por": it.get("publicado_por", ""), "confianza": int(it.get("confianza", 50)),
@@ -429,7 +443,7 @@ def _capturar(ids):
                 db.ejecutar("UPDATE evidencias SET estado='error', error=? WHERE hallazgo_id=?",
                             (r.get("error") or "No se pudo capturar la página.")[:500], hid)
     except ImageNotFound:
-        _captura_fallida(filas, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+        _captura_fallida(filas, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura (sabueso.bat construir captura en Windows)")
     except Exception as ex:  # noqa: BLE001
         _captura_fallida(filas, str(ex)[:500])
     finally:

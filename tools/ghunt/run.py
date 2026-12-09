@@ -1,6 +1,6 @@
 """GHunt: información pública de una cuenta de Google a partir del correo.
 
-Necesita una sesión: se conecta desde la web (Conexiones) o con `./sabueso.sh ghunt-login`.
+Necesita una sesión: se conecta desde la web (Conexiones) o con `./sabueso.sh ghunt-login` (`sabueso.bat ghunt-login` en Windows).
 Se guarda en el volumen de Docker sabueso_ghunt.
 """
 import json

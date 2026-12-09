@@ -23,6 +23,13 @@ EMAIL = re.compile(r"(?<![\w*])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(
 CORREO_SISTEMA = re.compile(r"^(no-?reply|yes-?reply|reply|donotreply|support|soporte|info|contact|contacto|admin|"
                             r"privacy|abuse|help|ayuda|notifications?|mailer-daemon|postmaster|webmaster)([+.\-].*)?@", re.I)
 TELEFONO = re.compile(r"(?<![\w*])\+\d[\d \-]{7,16}\d(?![\w*])")
+# Nombres de plataformas que a veces se cuelan como «empresa» (p. ej. «José Pérez - Ingeniero - LinkedIn»).
+PLATAFORMAS = re.compile(r"^(?:linkedin|facebook|instagram|twitter|x|tiktok|youtube|github|google|meta)"
+                         r"(?:\s+(?:espana|spain|españa|es|com))?$", re.I)
+
+
+def es_plataforma(valor):
+    return bool(PLATAFORMAS.match(" ".join(sin_tildes(str(valor or "")).lower().replace(".", " ").split())))
 
 
 def normalizar(tipo, valor):
@@ -176,6 +183,47 @@ def _clave(h):
     return None
 
 
+CAMPOS_CONTEXTO = ("relacion", "cargo", "organizacion", "fuente", "fecha", "hasta", "segun")
+
+
+def _url_valida(u):
+    return isinstance(u, str) and u.lower().startswith(("http://", "https://")) and len(u) < 2000
+
+
+def contexto_pista(p, h):
+    """Contexto de una pista: qué es respecto a lo buscado, su cargo, en qué organización y de dónde sale.
+
+    Si la herramienta no lo da, se completa con lo que se sabe de la ficha (su enlace, su fecha y su autor)."""
+    c = {k: str(p[k])[:300] for k in CAMPOS_CONTEXTO if p.get(k) and not isinstance(p.get(k), (dict, list))}
+    if not _url_valida(c.get("fuente")):
+        c.pop("fuente", None)
+        if _url_valida(h.get("url")):
+            c["fuente"] = h["url"]
+    c.setdefault("relacion", p.get("motivo") or "")
+    c["sobre"] = h.get("busqueda_valor")
+    c["ficha"] = h.get("orden")
+    c["herramienta"] = h.get("herramienta")
+    if h.get("publicado_por"):
+        c.setdefault("segun", h["publicado_por"])
+    return {**p, **{k: v for k, v in c.items() if v not in (None, "")}}
+
+
+def limpiar_contexto(c):
+    """Contexto que llega del navegador al seguir una pista: solo campos conocidos, texto corto y enlaces http."""
+    if not isinstance(c, dict):
+        return None
+    limpio = {}
+    for k in (*CAMPOS_CONTEXTO, "sobre", "motivo", "herramienta"):
+        v = c.get(k)
+        if isinstance(v, (str, int, float)) and str(v).strip():
+            limpio[k] = " ".join(str(v).split())[:300]
+    if isinstance(c.get("ficha"), int):
+        limpio["ficha"] = c["ficha"]
+    if limpio.get("fuente") and not _url_valida(limpio["fuente"]):
+        limpio.pop("fuente")
+    return limpio or None
+
+
 def enriquecer(hallazgos, busquedas):
     """Añade confianza final (con corroboración), etiqueta y pistas sugeridas."""
     por_clave = defaultdict(set)
@@ -210,10 +258,14 @@ def enriquecer(hallazgos, busquedas):
             propia = (h.get("busqueda_tipo"), clave_valor(h.get("busqueda_tipo"), h.get("busqueda_valor")))
             if p["tipo"] == "correo" and CORREO_SISTEMA.match(v):
                 continue
+            if p["tipo"] == "empresa" and es_plataforma(v):
+                continue
+            if es_plataforma(p.get("organizacion")):
+                p = {k: x for k, x in p.items() if k != "organizacion"}
             if validar(p["tipo"], v) or clave == propia or clave in vistos:
                 continue
             vistos.add(clave)
-            pistas.append({**p, "valor": v, "ya_buscado": clave in buscados})
+            pistas.append({**contexto_pista(p, h), "valor": v, "ya_buscado": clave in buscados})
         h["pistas"] = pistas
     return hallazgos
 
@@ -224,6 +276,15 @@ def _nombres(h):
     for v in (d.get("nombre"), ids.get("fullname"), ids.get("name")):
         if v and isinstance(v, str) and 2 < len(v.strip()) < 80:
             yield v.strip()
+
+
+def _anadir_contexto(e, p):
+    """Junta los contextos de un mismo dato (sin repetir la misma relación de la misma fuente)."""
+    ctx = {k: p[k] for k in (*CAMPOS_CONTEXTO, "sobre", "ficha", "herramienta", "motivo") if p.get(k)}
+    lista = e.setdefault("contextos", [])
+    clave = (ctx.get("relacion"), ctx.get("organizacion"), ctx.get("fuente"))
+    if all((c.get("relacion"), c.get("organizacion"), c.get("fuente")) != clave for c in lista) and len(lista) < 12:
+        lista.append(ctx)
 
 
 def relacionados(hallazgos, busquedas=()):
@@ -240,6 +301,8 @@ def relacionados(hallazgos, busquedas=()):
         b = res.setdefault(h["busqueda_id"], {"alias": {}, "correo": {}, "telefono": {}, "nombre": {}, "empresa": {},
                                               "dominio": {}})
         for p in h.get("pistas") or []:
+            if p.get("tipo") not in b or not p.get("valor"):
+                continue
             e = b[p["tipo"]].setdefault(clave_valor(p["tipo"], p["valor"]),
                                         {"valor": p["valor"], "herramientas": set(), "fichas": [],
                                          "motivos": set(), "ya_buscado": p.get("ya_buscado", False),
@@ -248,12 +311,21 @@ def relacionados(hallazgos, busquedas=()):
             e["fichas"].append(h["orden"])
             if p.get("motivo"):
                 e["motivos"].add(p["motivo"])
+            _anadir_contexto(e, p)
         for n in _nombres(h):
             e = b["nombre"].setdefault(clave_valor("nombre", n), {
                 "valor": n, "herramientas": set(), "fichas": [], "motivos": set(), "origen_id": h["id"],
                 "ya_buscado": ("nombre", clave_valor("nombre", n)) in buscados})
             e["herramientas"].add(h["herramienta"])
             e["fichas"].append(h["orden"])
+            d = h.get("datos") or {}
+            per = d.get("persona") if isinstance(d.get("persona"), dict) else {}
+            _anadir_contexto(e, contexto_pista({"motivo": "Nombre que figura en la ficha",
+                                                "relacion": per.get("cargo") and f"Persona de la ficha ({per['cargo']})"
+                                                or "Nombre que figura en la ficha",
+                                                "cargo": per.get("cargo"),
+                                                "organizacion": None if es_plataforma(per.get("empresa")) else per.get("empresa")},
+                                               h))
     salida = {}
     for bid, grupos in res.items():
         salida[bid] = {t: sorted(({**e, "herramientas": sorted(e["herramientas"]), "motivos": sorted(e["motivos"]),

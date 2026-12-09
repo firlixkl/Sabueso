@@ -1,0 +1,102 @@
+/* ---------- Grafo de relaciones del caso · aspecto «archivo confidencial» ---------- */
+@font-face { font-family: "Permanent Marker"; src: url("fonts/PermanentMarker-Regular.ttf") format("truetype"); font-display: swap; }
+:root {
+  --f-carpeta: #D9B77A; --f-papel: #EFE3C6; --f-raya: rgba(90, 60, 20, .08); --f-marco: #8A6A35; --f-tinta: #2A2018;
+  --f-suave: #5A4524; --f-lapiz: #6D6252; --f-rojo: #C0261C;
+  --f-etiqueta: #E6CF9C; --f-etiqueta-tinta: #2A2018; --f-etiqueta-suave: #5A4524;
+  --f-objetivo: #FFFFFF; --f-objetivo-tinta: #1F1A14; --f-objetivo-suave: #5A4524; --f-campo: #FBF5E6;
+}
+:root[data-tema="oscuro"] {
+  --f-carpeta: #2B2419; --f-papel: #3A3125; --f-raya: rgba(237, 226, 200, .06); --f-marco: #6B5A3E; --f-tinta: #EDE2C8;
+  --f-suave: #BCAE8E; --f-lapiz: #9C8F74; --f-rojo: #F0594A;
+  --f-etiqueta: #5C4B31; --f-etiqueta-tinta: #F3E8CE; --f-etiqueta-suave: #CDBE9C;
+  --f-objetivo: #EDE2C8; --f-objetivo-tinta: #1F1A14; --f-objetivo-suave: #5A4524; --f-campo: #2B2419;
+}
+.grafo-casos { display: flex; flex-direction: column; gap: 4px; }
+.grafo-caso { background: none; border: 0; border-bottom: 1px dashed var(--card-line); padding: 6px 0; text-align: left;
+  color: var(--ink); font-size: 13px; cursor: pointer; }
+.grafo-caso:hover b { text-decoration: underline; }
+.grafo-caso .n { color: var(--sepia); font-size: 11px; }
+.grafo { display: flex; flex-direction: column; gap: 8px; }
+.grafo-barra { gap: 8px 14px; }
+.grafo-buscar { height: 28px; min-width: 200px; border: none; border-bottom: 1.5px solid var(--ink); background: transparent;
+  color: var(--ink); font: inherit; padding: 0 4px; }
+.grafo-leyenda { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); }
+.grafo-ley { display: inline-flex; align-items: center; gap: 4px; }
+.grafo-ley i { display: inline-block; width: 22px; height: 0; }
+.grafo-ley .ley-lapiz { border-top: 1.5px dashed var(--f-lapiz); }
+.grafo-ley .ley-rojo { border-top: 4px solid var(--f-rojo); border-radius: 2px; }
+.grafo-ley b { color: var(--f-rojo); font-size: 10px; letter-spacing: .06em; }
+.grafo-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 10px; }
+.grafo-cuerpo { background: var(--f-carpeta); padding: 14px; border: 1px solid var(--f-marco); }
+.grafo-lienzo { position: relative; overflow: hidden; height: calc(100vh - 290px); min-height: 440px;
+  background: linear-gradient(var(--f-raya) 1px, transparent 1px) 0 0 / 100% 26px, var(--f-papel); border: 1.5px solid var(--f-marco); }
+.grafo-lienzo.vinculando { cursor: crosshair; outline: 3px dashed var(--f-rojo); outline-offset: -6px; }
+.grafo-panel { background: var(--f-papel); color: var(--f-tinta); border: 1px solid var(--f-marco);
+  padding: 14px; font-size: 13px; max-height: calc(100vh - 290px); overflow: auto; overflow-wrap: anywhere; }
+.grafo-panel .etiqueta, .grafo-panel .muted { color: var(--f-suave); }
+
+/* Etiquetas de prueba (encima del lienzo; los clics los recibe el lienzo de debajo) */
+.grafo-capa { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.prueba { position: absolute; left: -75px; top: -23px; width: 150px; height: 46px; transform-origin: 75px 23px;
+  filter: drop-shadow(1px 2px 1px rgba(0, 0, 0, .25)); will-change: transform; }
+.prueba .prueba-cuerpo { box-sizing: border-box; width: 100%; height: 100%; padding: 4px 6px 0 22px; display: flex; flex-direction: column;
+  background: var(--f-etiqueta); color: var(--f-etiqueta-tinta); clip-path: polygon(14px 0, 100% 0, 100% 100%, 14px 100%, 0 50%);
+  box-shadow: inset 0 0 0 1.5px var(--f-marco); font-family: "Courier Prime", "Courier New", monospace; line-height: 1.15; }
+.prueba .ojal { position: absolute; left: 8px; top: 19px; width: 8px; height: 8px; border-radius: 50%; background: var(--f-papel);
+  box-shadow: 0 0 0 1.5px var(--f-marco); }
+.prueba .num { font-size: 9px; font-weight: 700; letter-spacing: .08em; color: var(--f-rojo); }
+.prueba .tipo { font-size: 8.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--f-etiqueta-suave); }
+.prueba .val { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prueba.raiz .prueba-cuerpo { background: var(--f-objetivo); color: var(--f-objetivo-tinta); }
+.prueba.raiz .tipo { color: var(--f-objetivo-suave); }
+.prueba.raiz .val { font-weight: 700; }
+.prueba.grupo .prueba-cuerpo { box-shadow: inset 0 0 0 1.5px var(--f-marco), inset 0 0 0 4px var(--f-etiqueta), inset 0 0 0 5px var(--f-marco); font-style: italic; }
+.prueba.sel, .prueba.origen { filter: drop-shadow(0 0 0 var(--f-rojo)) drop-shadow(0 0 2px var(--f-rojo)) drop-shadow(0 0 1px var(--f-rojo)); }
+.prueba.resalte { filter: drop-shadow(0 0 6px var(--f-rojo)); }
+.prueba.atenuado { opacity: .18; }
+.grafo-sello { position: absolute; right: 18px; bottom: 14px; z-index: 1; pointer-events: none; transform: rotate(-6deg);
+  border: 3px solid var(--f-rojo); color: var(--f-rojo); opacity: .45; padding: 2px 12px;
+  font-family: "Special Elite", "Courier New", monospace; font-size: 22px; letter-spacing: .14em; }
+
+/* Acta de vinculación */
+.acta { display: flex; flex-direction: column; gap: 7px; }
+.acta-titulo { margin: 0 0 4px; font-family: "Permanent Marker", "Special Elite", cursive; font-size: 19px; font-weight: 400; color: var(--f-tinta); }
+.acta-rotulo { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--f-suave); }
+.acta-campo { height: 32px; box-sizing: border-box; border: 1px solid var(--f-marco); background: var(--f-campo); color: var(--f-tinta);
+  padding: 0 8px; font: inherit; font-size: 12px; border-radius: 0; width: 100%; }
+.acta-nota { height: 64px; padding: 6px 8px; resize: vertical; }
+.acta-sello { margin-top: 6px; height: 40px; border: 3px double var(--f-papel); outline: 2px solid var(--f-rojo); background: var(--f-rojo);
+  color: var(--f-papel); font-family: "Special Elite", "Courier New", monospace; font-size: 15px; letter-spacing: .14em; cursor: pointer; transform: rotate(-1.5deg); }
+.acta-sello:hover { filter: brightness(1.08); }
+.acta-sello.pequeno { height: 32px; font-size: 12px; padding: 0 12px; margin: 0 0 6px; }
+.acta-ley { margin: 2px 0 0; font-size: 10.5px; color: var(--f-suave); line-height: 1.4; }
+.acta-rojo { color: var(--f-rojo); font-family: "Permanent Marker", cursive; font-size: 15px; }
+.grafo-panel .boton-texto { color: var(--f-rojo); }
+.grafo-panel p { margin: 6px 0; }
+.grafo-valor { font-family: var(--maquina); font-size: 16px; margin: 4px 0 8px; }
+.grafo-props { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 6px 0 10px; font-size: 12px; }
+.grafo-props dt { color: var(--muted); }
+.grafo-props dd { margin: 0; }
+.grafo-lista { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.grafo-lista li.pendiente { opacity: .8; }
+.grafo-lista .boton-texto { padding: 0; font-size: 12px; text-decoration: underline; color: var(--sepia); }
+.grafo-ok { color: var(--ok); }
+.grafo-acciones { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.grafo-panel .boton-simple { height: 30px; margin: 4px 0; }
+article.ficha.destello .hoja { outline: 3px solid var(--sepia); outline-offset: 2px; transition: outline-color .4s; }
+@media (max-width: 900px) {
+  .grafo-cuerpo { grid-template-columns: 1fr; }
+  .grafo-lienzo { height: 60vh; }
+}
+.grafo-vacio { padding: 40px; color: var(--muted); max-width: 560px; }
+
+/* Mandos de zoom */
+.grafo-lienzo:focus-visible { outline: 2px solid var(--f-tinta); outline-offset: -4px; }
+.grafo-zoom { position: absolute; left: 12px; bottom: 12px; z-index: 3; display: flex; flex-direction: column; align-items: stretch;
+  background: var(--f-papel); border: 1px solid var(--f-marco); box-shadow: 2px 3px 0 rgba(0,0,0,.18); }
+.grafo-zoom button { width: 34px; height: 32px; border: 0; background: transparent; color: var(--f-tinta); font: 600 18px/1 ui-monospace, monospace; cursor: pointer; }
+.grafo-zoom button:hover { background: var(--f-raya); }
+.grafo-zoom button.encajar { border-top: 1px solid var(--f-marco); font-size: 16px; }
+.grafo-zoom .zoom-nivel { font: 10px/1 ui-monospace, monospace; color: var(--f-suave); text-align: center; padding: 3px 0; cursor: pointer;
+  border-top: 1px dashed var(--f-marco); border-bottom: 1px dashed var(--f-marco); }
