@@ -1,8 +1,5 @@
 # Sabueso
 
-> 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: LOGO O BANNER DE SABUESO ]]]** 🟥🟥🟥
-> Una imagen ancha (por ejemplo 1280×320) con el nombre y la estética de expediente de la web. Opcional, pero queda muy bien arriba del todo.
-
 **Versión 1.0** · Linux (Kali, Debian, Ubuntu) y Windows 10/11 · todo en local, con Docker · licencia AGPL v3
 
 Herramienta OSINT local para investigar **personas** (nombre y apellidos, alias, correo, teléfono o imagen) y
@@ -62,9 +59,6 @@ chmod +x sabueso.sh        # dar permiso de ejecución (solo hace falta una vez)
 ./sabueso.sh instalar      # primera vez: crea config/credenciales.env, construye todo y arranca la web
 ```
 
-> 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: TERMINAL DE LINUX CON LA REVISIÓN DEL EQUIPO ]]]** 🟥🟥🟥
-> La salida de `./sabueso.sh instalar`: la tabla «Revisión del equipo» con los ✓ y → y la pregunta «¿Cómo quieres instalar?».
-
 Si `./sabueso.sh` sigue dando «permission denied», ejecútalo con `bash sabueso.sh instalar`: funciona igual sin el
 permiso. Si la carpeta está en una carpeta compartida de la máquina virtual (`/media/sf_…`), cópiala antes a tu home.
 
@@ -95,8 +89,6 @@ La web y las herramientas son exactamente las mismas que en Linux; solo cambia e
 4. Al terminar se abre **http://127.0.0.1:8000** en el navegador. A partir de ahí, el doble clic en `sabueso.bat`
    solo abre Docker Desktop si estaba cerrado, arranca la web y el buscador local (SearXNG) y abre la web.
 
-> 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: VENTANA DE SABUESO.BAT EN WINDOWS ]]]** 🟥🟥🟥
-> La revisión del equipo en Windows (Sistema, WSL 2, Docker Desktop, Compose, puerto, disco, Internet) y la elección de modo.
 
 Las mismas órdenes que en Linux, desde una terminal (PowerShell o CMD) en la carpeta de Sabueso:
 
@@ -154,17 +146,12 @@ Se guardan solo en este equipo, en `data/ajustes.json` (permisos 600), y la web 
 `config/credenciales.env` solo sirve para el puerto (`SABUESO_PUERTO`), el paralelismo (`SABUESO_PARALELO`) y, en
 Windows, la zona horaria si la hora sale mal (`SABUESO_TZ`).
 
-> 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: PESTAÑA CONEXIONES ]]]** 🟥🟥🟥
-> La pantalla de Conexiones con alguna clave configurada (enmascarada) y GHunt sin conectar, para que se vea que todo se hace desde la web.
 
 ## Cómo se usa
 
 1. **Archivo de casos** → crea un caso (p. ej. «Paco Pérez»). Cada caso es una carpeta.
 2. **Nueva consulta** → en **Personas**, pestaña *Nombre*, *Alias*, *Correo*, *Teléfono* o *Imagen*; en **Empresas**,
    pestaña *Empresa* o *Dominio*. Escribe el dato, marca las herramientas y pulsa **BUSCAR**. Un caso guarda las dos.
-
-   > 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: FORMULARIO DE NUEVA CONSULTA ]]]** 🟥🟥🟥
-   > Personas → pestaña Nombre con los campos opcionales (ciudad, empresa…) y las herramientas marcadas. Si cabe, otra con Empresas → Dominio.
 
    | Dato | Herramientas |
    |---|---|
@@ -182,8 +169,6 @@ Windows, la zona horaria si la hora sale mal (`SABUESO_TZ`).
    Además de las fichas, cada búsqueda trae **búsquedas preparadas** para abrir a mano: Google, Google Imágenes,
    LinkedIn y Facebook con tu sesión, X, TikTok, BOE, BORME, PDF, Google Académico y esquelas.
 
-   > 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: RESULTADOS DE UNA BÚSQUEDA POR NOMBRE ]]]** 🟥🟥🟥
-   > Las fichas (LinkedIn, BORME…) de un nombre de prueba y la caja de búsquedas preparadas. Usa un nombre ficticio o el tuyo.
 
    **Búsqueda por imagen.** Sube un archivo (JPG, PNG, HEIC, WebP, GIF, TIFF, AVIF o BMP, hasta 25 MB) o pega la URL
    de la imagen. El original se guarda sin tocar en `data/imagenes/<caso>/<sha256>.<ext>`, con su SHA-256, la fecha
@@ -200,8 +185,6 @@ Windows, la zona horaria si la hora sale mal (`SABUESO_TZ`).
      (con URL, la imagen ya va cargada; con archivo, usa «Descargar el original» y arrástrala).
    - No se usa reconocimiento facial (PimEyes, FaceCheck…): trata datos biométricos.
 
-   > 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: FICHA DE METADATOS DE UNA IMAGEN ]]]** 🟥🟥🟥
-   > Una foto tuya de prueba con GPS: la ficha con cámara, fechas, el enlace al mapa y alguna señal de manipulación.
 
    **Búsqueda de empresas.** Escribe la denominación (mejor con su forma jurídica: SL, SA…) o el CIF.
    - **Registro mercantil (BORME)** busca con el buscador local los BORME (PDF de boe.es) donde sale la empresa,
@@ -225,8 +208,6 @@ Windows, la zona horaria si la hora sale mal (`SABUESO_TZ`).
    - Búsquedas preparadas: BORME en Google, buscador del BOE, LibreBORME, Infocif, Empresia, eInforma,
      OpenCorporates, nota simple de Registradores, noticias y sentencias, LinkedIn.
 
-   > 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: FICHA RESUMEN DEL BORME DE UNA EMPRESA ]]]** 🟥🟥🟥
-   > La ficha con los cargos vigentes y anteriores, el CIF comprobado y las pistas de personas.
 
    **Búsqueda por dominio.** Escribe el dominio o pega la URL de la web. No se escanea ni se ataca la web.
    - **Whois / RDAP**: registrador, fechas de alta y caducidad, servidores DNS y, si no está oculto, el titular
@@ -248,8 +229,6 @@ Windows, la zona horaria si la hora sale mal (`SABUESO_TZ`).
      lee la portada más antigua y la más reciente y la primera copia del aviso legal, contacto… para sacar los datos
      que tenía antes (otro titular, correos o teléfonos que ya no están). Cada copia es una ficha con su enlace.
 
-   > 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: RESULTADOS DE UN DOMINIO ]]]** 🟥🟥🟥
-   > Subdominios destacados y la ficha del patrón de correo (nombre.apellido@…) con los correos deducidos marcados como «no comprobado».
 
 3. Cada resultado es una **ficha** con: herramienta, lo encontrado, URL de origen, quién lo publicó y nivel de confianza
    (sube cuando varias herramientas coinciden en el mismo sitio).
@@ -267,16 +246,12 @@ Windows, la zona horaria si la hora sale mal (`SABUESO_TZ`).
    **captura** (o el documento original, si es un PDF) con su fecha y su SHA-256, en `data/evidencias/<caso>/`.
    Las capturas se hacen solas (se puede desactivar en Conexiones) con un navegador sin sesión iniciada.
 
-   > 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: UNA FICHA CON SU EVIDENCIA ]]]** 🟥🟥🟥
-   > Una ficha sellada como VÁLIDO con la captura de la página, la fecha y la huella SHA-256 a la vista. Al lado, una herramienta en «no se pudo consultar», para que se vea la diferencia con «no encontrado».
 
 8. **Grafo de relaciones**: ver [más abajo](#grafo-de-relaciones).
 9. **Borrado**: la ✕ de cada búsqueda, «Borrar este caso por completo» o «Borrar todo el historial».
    El borrado es real: SQLite sobrescribe lo eliminado (`secure_delete`) y se reescribe el archivo (`VACUUM`).
    Los contenedores de cada búsqueda se eliminan al terminar, junto con sus registros.
 
-> 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: PORTADA Y UNA PÁGINA DEL INFORME PDF ]]]** 🟥🟥🟥
-> La portada «CONFIDENCIAL» del informe y una página de fichas con su evidencia, una al lado de la otra.
 
 ### Grafo de relaciones
 
