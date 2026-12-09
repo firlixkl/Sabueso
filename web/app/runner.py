@@ -159,7 +159,7 @@ def _buscador_listo():
     try:
         ct = cliente().containers.get(CONTENEDOR_BUSCADOR)
     except NotFound:
-        raise RuntimeError("El buscador local (SearXNG) no está instalado. Ejecuta ./sabueso.sh arrancar "
+        raise RuntimeError("El buscador local (SearXNG) no está instalado. Ejecuta ./sabueso.sh arrancar (sabueso.bat arrancar en Windows) "
                            "para crearlo y vuelve a buscar.")
     if ct.status != "running":
         ct.start()
@@ -281,7 +281,7 @@ def _ejecutar(ejecucion_id: int):
         r = json.loads(linea[len(MARCA):])
         _guardar(e, r, registro, evidencias.sha256(linea.encode("utf-8")))
     except ImageNotFound:
-        _fallo(ejecucion_id, f"La imagen {h['imagen']} no está construida. Ejecuta ./sabueso.sh construir")
+        _fallo(ejecucion_id, f"La imagen {h['imagen']} no está construida. Ejecuta ./sabueso.sh construir (sabueso.bat construir en Windows)")
     except Exception as ex:  # noqa: BLE001
         msg = str(ex)
         if "Read timed out" in msg or "timed out" in msg.lower():
@@ -443,7 +443,7 @@ def _capturar(ids):
                 db.ejecutar("UPDATE evidencias SET estado='error', error=? WHERE hallazgo_id=?",
                             (r.get("error") or "No se pudo capturar la página.")[:500], hid)
     except ImageNotFound:
-        _captura_fallida(filas, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+        _captura_fallida(filas, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura (sabueso.bat construir captura en Windows)")
     except Exception as ex:  # noqa: BLE001
         _captura_fallida(filas, str(ex)[:500])
     finally:

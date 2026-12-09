@@ -12,9 +12,9 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } c
 $OutputEncoding = New-Object System.Text.UTF8Encoding $false
 
 $COMPOSE_MIN  = [version]'2.24.4'   # «!override» en docker-compose.windows.yml necesita Compose 2.24.4
-$DISCO_MIN_GB = 4                   # espacio libre recomendado para construir las imágenes
+$DISCO_MIN_GB = 8                   # espacio libre recomendado (las imágenes ocupan unos 3 GB más la caché de construcción)
 $WIN_BUILD_MIN = 19044              # Docker Desktop pide Windows 10 21H2 o superior
-$HERRAMIENTAS = @('maigret','sherlock','whatsmyname','holehe','ghunt','h8mail','filtraciones','perfiles','buscaweb','phoneinfoga','ignorant','nombre')
+$HERRAMIENTAS = @('maigret','sherlock','whatsmyname','holehe','ghunt','h8mail','filtraciones','perfiles','buscaweb','phoneinfoga','ignorant','nombre','captura','imagen','empresa','dominio','correos')
 # Lo que queda encendido: la web y el buscador local (SearXNG) de la búsqueda por nombre.
 # (Se escribe tal cual en cada «Dc up/stop web searxng».)
 $DD_DIR = Join-Path $env:ProgramFiles 'Docker\Docker'
@@ -312,7 +312,7 @@ function Describir($a) {
     'motor_linux'        { 'Pasar Docker Desktop a contenedores de Linux' }
     'arreglar_saltos'    { 'Devolver los archivos de Sabueso a saltos de línea de Linux' }
     'cambiar_puerto'     { "Cambiar el puerto de la web a $PUERTO_NUEVO en config\credenciales.env" }
-    'construir_imagenes' { $t = 'Construir las 13 imágenes de Sabueso y descargar el buscador SearXNG'; if ($IMAGENES -gt 0) { $t += ' (las existentes se actualizan)' }; $t }
+    'construir_imagenes' { $t = 'Construir las 18 imágenes de Sabueso y descargar el buscador SearXNG'; if ($IMAGENES -gt 0) { $t += ' (las existentes se actualizan)' }; $t }
     'arrancar_web'       { $p = if ($PUERTO_NUEVO) { $PUERTO_NUEVO } else { $PUERTO }; "Arrancar la web en http://127.0.0.1:$p y abrirla en el navegador" }
   }
 }

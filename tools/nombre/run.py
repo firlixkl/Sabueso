@@ -253,7 +253,7 @@ for q in qs:
             log(f"{q}: {e}")
             if isinstance(getattr(e, "reason", None), ConnectionRefusedError) or re.search(
                     r"Name or service|name resolution|No address associated", str(e)):
-                emitir(H, error="El buscador local (SearXNG) no responde. Arráncalo con ./sabueso.sh arrancar "
+                emitir(H, error="El buscador local (SearXNG) no responde. Arráncalo con ./sabueso.sh arrancar (sabueso.bat arrancar en Windows) "
                                 "y vuelve a intentarlo.")
                 sys.exit(0)
             if intento == 0:

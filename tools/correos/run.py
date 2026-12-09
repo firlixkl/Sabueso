@@ -68,7 +68,7 @@ def del_dominio(c):
 # ---------- theHarvester ----------
 def harvester():
     if not shutil.which("theHarvester"):
-        no_consultada("theHarvester", "no está instalado en la imagen (falló al construirla): ./sabueso.sh construir correos")
+        no_consultada("theHarvester", "no está instalado en la imagen (falló al construirla): ./sabueso.sh construir correos (sabueso.bat construir correos en Windows)")
         return set()
     salida = "/tmp/th"
     os.makedirs(salida, exist_ok=True)
@@ -127,7 +127,7 @@ def buscar(consultas):
         except urllib.error.URLError as e:
             if isinstance(getattr(e, "reason", None), ConnectionRefusedError) or re.search(
                     r"Name or service|name resolution|No address associated", str(e)):
-                no_consultada("Buscador local (SearXNG)", "no responde: arráncalo con ./sabueso.sh arrancar")
+                no_consultada("Buscador local (SearXNG)", "no responde: arráncalo con ./sabueso.sh arrancar (sabueso.bat arrancar en Windows)")
                 return res
             no_consultada(f"Búsqueda {q}", str(e)[:120])
         except Exception as e:  # noqa: BLE001

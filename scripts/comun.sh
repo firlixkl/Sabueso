@@ -4,7 +4,7 @@
 
 COMPOSE_MIN="2.24.0"        # env_file con «required» necesita Compose 2.24 o superior
 COMPOSE_DESCARGA="v2.40.3"  # versión que se descarga si el sistema no trae una válida
-DISCO_MIN_GB=4              # espacio libre recomendado para construir las imágenes
+DISCO_MIN_GB=8              # espacio libre recomendado para construir las imágenes (ocupan unos 3 GB más la caché de construcción)
 HERRAMIENTAS="maigret sherlock whatsmyname holehe ghunt h8mail filtraciones perfiles buscaweb phoneinfoga ignorant nombre captura imagen empresa dominio correos"
 SERVICIOS="web searxng"        # lo que queda encendido: la web y el buscador local (búsqueda por nombre y de empresas)
 SOCKET=/var/run/docker.sock

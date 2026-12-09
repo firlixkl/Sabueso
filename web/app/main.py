@@ -621,7 +621,7 @@ def recapturar(hallazgo_id: int):
     if v["estado"] in ("pendiente", "capturando"):
         return {"estado": v["estado"]}
     if not runner.captura_disponible():
-        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura (sabueso.bat construir captura en Windows)")
     # Una nueva captura no borra la anterior hasta que la sustituye.
     db.ejecutar("UPDATE evidencias SET estado='pendiente', error=NULL WHERE hallazgo_id=?", hallazgo_id)
     runner.capturar([hallazgo_id])
@@ -633,7 +633,7 @@ def capturar_caso(caso_id: int):
     """Captura las fichas del caso que aún no tienen captura (o cuya captura falló)."""
     _caso(caso_id)
     if not runner.captura_disponible():
-        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura")
+        raise HTTPException(422, "La herramienta de capturas no está construida. Ejecuta ./sabueso.sh construir captura (sabueso.bat construir captura en Windows)")
     # Fichas anteriores a las capturas: se les crea su registro de evidencia.
     for h in db.todas("SELECT id, url FROM hallazgos WHERE caso_id=? AND id NOT IN (SELECT hallazgo_id FROM evidencias)",
                       caso_id):
