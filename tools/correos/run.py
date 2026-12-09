@@ -29,7 +29,7 @@ import urllib.request
 from collections import Counter
 
 sys.path.insert(0, "/app")
-from sabueso_out import EMAIL_RE, consultada, emitir, entidad, item, log, no_consultada, relacion  # noqa: E402
+from sabueso_out import EMAIL_RE, consultada, emitir, entidad, item, log, no_consultada, partes_linkedin, relacion  # noqa: E402
 
 H = "Correos y empleados"
 SEARXNG = os.environ.get("SEARXNG_URL", "http://sabueso-searxng:8080").rstrip("/")
@@ -125,7 +125,8 @@ def buscar(consultas):
             else:
                 consultada()
         except urllib.error.URLError as e:
-            if isinstance(getattr(e, "reason", None), ConnectionRefusedError) or "Name or service" in str(e):
+            if isinstance(getattr(e, "reason", None), ConnectionRefusedError) or re.search(
+                    r"Name or service|name resolution|No address associated", str(e)):
                 no_consultada("Buscador local (SearXNG)", "no responde: arráncalo con ./sabueso.sh arrancar")
                 return res
             no_consultada(f"Búsqueda {q}", str(e)[:120])
@@ -137,8 +138,7 @@ def buscar(consultas):
 
 def nombre_linkedin(titulo):
     """«Juan Pérez García - Director - Airbnb | LinkedIn» → («Juan Pérez García», «Director», «Airbnb»)."""
-    t = re.sub(r"\s*[|·]\s*LinkedIn.*$", "", titulo or "", flags=re.I)
-    partes = [p.strip() for p in re.split(r"\s+[-–—]\s+", t) if p.strip()]
+    partes = partes_linkedin(titulo)
     if not partes:
         return None, None, None
     nombre = re.sub(r"\(.*?\)|,.*$", "", partes[0]).strip()
@@ -254,7 +254,23 @@ def principal():
             anota(c, "Búsqueda web", url=u)
     # Empleados: perfiles de LinkedIn que nombran a la empresa
     empleados = {}
-    perfiles = buscar([f'site:linkedin.com/in "{BASE}"', f'site:linkedin.com/in "{DOMINIO}"'])
+    # Los buscadores fallan a ratos con «site:» (bloqueos temporales): si no sale ningún perfil, se
+    # reintenta con otras formas de la consulta y, si sigue sin salir nada, se avisa en vez de dar «0 empleados».
+    perfiles = {}
+    tandas = [[f'site:linkedin.com/in "{BASE}"', f'site:linkedin.com/in "{DOMINIO}"'],
+              [f'"{BASE}" linkedin.com/in', f'site:es.linkedin.com/in "{BASE}"', f'"{BASE}" LinkedIn perfil profesional']]
+    for n, tanda in enumerate(tandas):
+        if n:
+            log("LinkedIn: ningún perfil en la primera tanda; se reintenta con otras consultas")
+            time.sleep(5)
+        perfiles.update(buscar(tanda))
+        if any("linkedin.com/in/" in u for u in perfiles):
+            break
+    else:
+        no_consultada("Empleados en LinkedIn", "el buscador no devolvió ningún perfil esta vez (suele ser un bloqueo "
+                      "temporal de los buscadores): vuelve a lanzar «Correos y empleados» más tarde")
+        avisos.append("Empleados: el buscador no devolvió perfiles de LinkedIn esta vez. No significa que no haya: "
+                      "suele ser un bloqueo temporal; vuelve a lanzar la búsqueda más tarde.")
     for u, r in perfiles.items():
         if "linkedin.com/in/" not in u:
             continue
@@ -355,7 +371,12 @@ def principal():
             ents.append(entidad("persona", e["nombre"]))
             rels.append(relacion(f"correo:{c}", f"persona:{e['nombre']}", "correo_de"))
         if len(pistas) < 40:
-            pistas.append({"tipo": "correo", "valor": c, "motivo": "Correo publicado del dominio (" + ", ".join(sorted(e["fuentes"])) + ")"})
+            pistas.append({"tipo": "correo", "valor": c, "motivo": "Correo publicado del dominio (" + ", ".join(sorted(e["fuentes"])) + ")",
+                           "relacion": (f"Correo de {e['nombre']}" if e.get("nombre") else
+                                        "Correo genérico de la empresa" if GENERICOS.match(c.split("@")[0]) else
+                                        "Correo publicado del dominio"),
+                           "cargo": e.get("cargo"), "organizacion": DOMINIO,
+                           "fuente": (e.get("urls") or [None])[0]})
     items.append(item("dato", f"{DOMINIO} · correos" + (f" · patrón {LEGIBLE.get(patron, patron_hunter)}" if patron and fiable else ""),
                       "\n".join(txt), confianza=80 if correos else 50, pistas=pistas,
                       publicado_por="Fuentes públicas (theHarvester, buscadores" + (", Hunter.io" if h else "") + ")",
@@ -373,7 +394,10 @@ def principal():
         items.append(item("dato", f"Correos de {DOMINIO} publicados en {urllib.parse.urlparse(u).netloc}: {', '.join(cs[:4])}",
                           (r.get("content") or "")[:500], url=u, fuentes=[u] + ([f"Búsqueda: {r['consulta']}"] if r.get("consulta") else []),
                           confianza=70, publicado_por=f"Autor o administrador de {urllib.parse.urlparse(u).netloc}",
-                          pistas=[{"tipo": "correo", "valor": c, "motivo": "Publicado en esta página"} for c in cs],
+                          pistas=[{"tipo": "correo", "valor": c, "motivo": "Publicado en esta página", "fuente": u,
+                                   "relacion": (f"Correo de {correos[c]['nombre']}" if correos[c].get("nombre")
+                                                else "Correo publicado del dominio"),
+                                   "cargo": correos[c].get("cargo"), "organizacion": DOMINIO} for c in cs],
                           datos={"correos": cs, "entidades": [entidad("correo", c) for c in cs],
                                  "relaciones": [relacion(f"correo:{c}", f"web:{u}", "publicado_en") for c in cs]}))
     # 3) Empleados, con su correo encontrado o deducido
@@ -381,7 +405,10 @@ def principal():
     deducidos = 0
     for k, emp in list(empleados.items())[:40]:
         nombre = emp["nombre"]
-        pistas = [{"tipo": "nombre", "valor": nombre, "motivo": f"Empleado de {DOMINIO} según {emp['fuente']}"}]
+        pistas = [{"tipo": "nombre", "valor": nombre, "motivo": f"Empleado de {DOMINIO} según {emp['fuente']}",
+                   "relacion": emp.get("cargo") and f"Empleado ({emp['cargo']})" or "Empleado",
+                   "cargo": emp.get("cargo"), "organizacion": emp.get("empresa") or DOMINIO,
+                   "fuente": emp.get("url"), "segun": emp["fuente"]}]
         ents = [entidad("persona", nombre, cargo=emp.get("cargo"))]
         rels = [relacion(f"persona:{nombre}", ID, "trabaja_en", cargo=emp.get("cargo"), segun=emp["fuente"])]
         correo = emp.get("correo") or conocidos.get(k)
@@ -389,14 +416,18 @@ def principal():
                    f"Empresa en el perfil: {emp['empresa']}" if emp.get("empresa") else None, emp.get("texto")]
         if correo:
             detalle.append(f"Correo encontrado: {correo}")
-            pistas.append({"tipo": "correo", "valor": correo, "motivo": "Correo publicado de esta persona"})
+            pistas.append({"tipo": "correo", "valor": correo, "motivo": "Correo publicado de esta persona",
+                           "relacion": f"Correo de {nombre}", "cargo": emp.get("cargo"), "organizacion": DOMINIO,
+                           "fuente": ((correos.get(correo) or {}).get("urls") or [emp.get("url")])[0]})
             rels.append(relacion(f"correo:{correo}", f"persona:{nombre}", "correo_de"))
         else:
             d = deducir(nombre)
             if d:
                 deducidos += 1
                 detalle.append(f"Correo probable: {d} (deducido del patrón; SIN COMPROBAR)")
-                pistas.append({"tipo": "correo", "valor": d, "motivo": "Deducido del patrón del dominio: sin comprobar"})
+                pistas.append({"tipo": "correo", "valor": d, "motivo": "Deducido del patrón del dominio: sin comprobar",
+                               "relacion": f"Posible correo de {nombre} (deducido, sin comprobar)",
+                               "cargo": emp.get("cargo"), "organizacion": DOMINIO})
                 ents.append(entidad("correo", d, deducido=True))
                 rels.append(relacion(f"correo:{d}", f"persona:{nombre}", "posible_correo_de", deducido=True))
         items.append(item("perfil", f"Empleado: {nombre}" + (f" · {emp['cargo']}" if emp.get("cargo") else ""),

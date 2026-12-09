@@ -83,8 +83,9 @@ dc() { if [ -f config/credenciales.env ]; then docker compose --env-file config/
 
 puerto() {
   local p=""
-  p="$(grep -E '^SABUESO_PUERTO=' config/credenciales.env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')" || true
-  echo "${p:-8000}"
+  p="$(grep -E '^SABUESO_PUERTO=' config/credenciales.env 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d "[:space:]\"'")" || true
+  case "$p" in ''|*[!0-9]*) p=8000 ;; esac   # vacío o no numérico: el de siempre
+  echo "$p"
 }
 
 FALLIDAS=""

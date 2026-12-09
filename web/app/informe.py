@@ -41,14 +41,14 @@ def miniatura(ruta, ancho=900, alto=1000):
         return None
 
 
-def generar(caso, hallazgos, pendientes=True, descartados=False, relacionados=None):
+def generar(caso, hallazgos, pendientes=True, descartados=False, relacionados=None, relaciones=None):
     grupos = {
         "valido": [h for h in hallazgos if h["estado"] == "valido"],
         "pendiente": [h for h in hallazgos if h["estado"] == "pendiente"] if pendientes else [],
         "descartado": [h for h in hallazgos if h["estado"] == "descartado"] if descartados else [],
     }
     html = _env.get_template("informe.html").render(
-        caso=caso, grupos=grupos, todos=hallazgos, relacionados=relacionados or {},
+        caso=caso, grupos=grupos, todos=hallazgos, relacionados=relacionados or {}, relaciones=relaciones or [],
         generado=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         incluye_pendientes=pendientes, incluye_descartados=descartados,
         fuentes_dir=(BASE.parent / "static" / "fonts").as_uri(),

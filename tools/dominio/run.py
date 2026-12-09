@@ -20,12 +20,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, "/app")
 from sabueso_out import EMAIL_RE, consultada, emitir, entidad, item, log, no_consultada, relacion  # noqa: E402
 
-FUENTES = {"whois": "Whois / RDAP", "dns": "DNS y alojamiento", "subdominios": "Subdominios"}
+FUENTES = {"whois": "Whois / RDAP", "dns": "DNS y alojamiento", "subdominios": "Subdominios",
+           "web": "Web actual", "historico": "Histórico (Wayback)"}
 FUENTE = os.environ.get("SABUESO_FUENTE", "dns")
 H = FUENTES.get(FUENTE, "Dominio")
 UA = "Sabueso-OSINT/1.0"
@@ -205,17 +207,24 @@ def fuente_whois():
             correos.add(visibles["email"].lower())
         if clave == "titular":
             if visibles.get("org"):
-                pistas.append({"tipo": "empresa", "valor": visibles["org"], "motivo": "Titular del dominio (whois)"})
+                pistas.append({"tipo": "empresa", "valor": visibles["org"], "motivo": "Titular del dominio (whois)",
+                               "relacion": f"Titular del dominio {DOMINIO}", "organizacion": DOMINIO,
+                               "fuente": datos.get("url"), "segun": datos["origen"]})
                 ents.append(entidad("empresa", visibles["org"].upper(), nombre=visibles["org"]))
                 rels.append(relacion(f"empresa:{visibles['org'].upper()}", ID, "titular_de", segun=datos["origen"]))
             if visibles.get("fn") and visibles.get("fn") != visibles.get("org") and len(visibles["fn"].split()) >= 2:
-                pistas.append({"tipo": "nombre", "valor": visibles["fn"], "motivo": "Titular del dominio (whois)"})
+                pistas.append({"tipo": "nombre", "valor": visibles["fn"], "motivo": "Titular del dominio (whois)",
+                               "relacion": f"Titular del dominio {DOMINIO}", "cargo": visibles.get("title"),
+                               "organizacion": visibles.get("org") or DOMINIO, "fuente": datos.get("url"),
+                               "segun": datos["origen"]})
                 ents.append(entidad("persona", visibles["fn"]))
                 rels.append(relacion(f"persona:{visibles['fn']}", ID, "titular_de", segun=datos["origen"]))
     for c in sorted(correos):
         if OCULTO.search(c) or re.search(r"abuse|registrar|whois|privacy|proxy", c):
             continue
-        pistas.append({"tipo": "correo", "valor": c, "motivo": "Correo de contacto en el registro del dominio"})
+        pistas.append({"tipo": "correo", "valor": c, "motivo": "Correo de contacto en el registro del dominio",
+                       "relacion": f"Correo de contacto del dominio {DOMINIO}", "organizacion": DOMINIO,
+                       "fuente": datos.get("url"), "segun": datos["origen"]})
         ents.append(entidad("correo", c))
         rels.append(relacion(f"correo:{c}", ID, "contacto_de"))
     if datos.get("registrador"):
@@ -356,7 +365,8 @@ def fuente_dns():
         genericos = ("hostmaster", "dns", "root", "noc", "admin", "postmaster", "dnsadmin", "domains", "soporte", "support")
         if EMAIL_RE.fullmatch(correo_soa) and correo_soa.split("@")[1].endswith(DOMINIO) \
                 and correo_soa.split("@")[0].lower() not in genericos:
-            pistas.append({"tipo": "correo", "valor": correo_soa, "motivo": "Correo del responsable de la zona DNS (SOA)"})
+            pistas.append({"tipo": "correo", "valor": correo_soa, "motivo": "Correo del responsable de la zona DNS (SOA)",
+                           "relacion": f"Responsable técnico del dominio {DOMINIO}", "organizacion": DOMINIO})
     if reg.get("NS"):
         txt.append("Servidores DNS: " + ", ".join(x.rstrip(".") for x in reg["NS"]))
     if reg.get("CAA"):
@@ -471,8 +481,267 @@ def fuente_subdominios():
                         "entidades": ents, "relaciones": rels})]
 
 
+# ---------- Datos de una página: redes, correos, teléfonos, CIF y titular ----------
+UA_WEB = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+REDES = {
+    "LinkedIn": re.compile(r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/(?:company|school|showcase|in)/([^/?#\"'\s]+)", re.I),
+    "Facebook": re.compile(r"https?://(?:www\.|m\.)?facebook\.com/(?!sharer|share|dialog|plugins|tr\b|groups/|events/|watch)"
+                           r"([A-Za-z0-9.\-]{3,80})", re.I),
+    "Instagram": re.compile(r"https?://(?:www\.)?instagram\.com/(?!p/|reel|explore|stories)([A-Za-z0-9._]{2,30})", re.I),
+    "X (Twitter)": re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/(?!intent|share|search|hashtag|i/|home)([A-Za-z0-9_]{2,15})\b", re.I),
+    "YouTube": re.compile(r"https?://(?:www\.)?youtube\.com/(?:@|c/|channel/|user/)([A-Za-z0-9._\-]{2,60})", re.I),
+    "TikTok": re.compile(r"https?://(?:www\.)?tiktok\.com/@([A-Za-z0-9._]{2,30})", re.I),
+    "GitHub": re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9\-]{2,39})(?:[/?#\"'\s]|$)", re.I),
+    "WhatsApp": re.compile(r"https?://(?:wa\.me|api\.whatsapp\.com/send\?phone=)/?\+?(\d{8,15})", re.I),
+    "Telegram": re.compile(r"https?://(?:t\.me|telegram\.me)/([A-Za-z0-9_]{4,32})", re.I),
+}
+TELEFONO_ES = re.compile(r"(?<![\d+])(?:\+34|0034)?[\s.\-]?([6789]\d{2})[\s.\-]?(\d{2,3})[\s.\-]?(\d{2,3})[\s.\-]?(\d{0,3})(?!\d)")
+CIF_RE = re.compile(r"\b([ABCDEFGHJNPQRSUVW])[-\s.]?(\d{7})[-\s.]?([0-9A-J])\b")
+# Razón social: palabras que empiezan por mayúscula (con «y», «de»…) seguidas de la forma jurídica.
+TITULAR_RE = re.compile(r"((?:[A-ZÁÉÍÓÚÑ0-9][\w&'’\-]*\.?(?:\s+(?:y|e|de|del|la|las|los))*\s+){0,7}[A-ZÁÉÍÓÚÑ0-9][\w&'’\-]*)"
+                        r",?\s+(S\.\s?L\.(?:\s?U\.)?|S\.\s?A\.(?:\s?U\.)?|SLU|SAU|SL|SA|SOCIEDAD LIMITADA|"
+                        r"SOCIEDAD AN[OÓ]NIMA|S\.\s?COOP\.?|SLL|SLP)(?=[\s,.;:)]|$)")
+PAGINAS = re.compile(r"aviso[-_ ]?legal|legal|privacidad|privacy|contact|quienes|qui[eé]nes|about|nosotros|empresa|"
+                     r"equipo|team|imprint|impressum|condiciones", re.I)
+
+
+def cif_valido(cif):
+    m = re.fullmatch(r"([ABCDEFGHJNPQRSUVW])(\d{7})([0-9A-J])", cif or "")
+    if not m:
+        return False
+    d = m.group(2)
+    suma = sum(int(d[i]) for i in (1, 3, 5)) + sum(sum(divmod(int(d[i]) * 2, 10)) for i in (0, 2, 4, 6))
+    digito = (10 - suma % 10) % 10
+    ctrl = m.group(3)
+    if m.group(1) in "PQRSNW":
+        return ctrl == "JABCDEFGHI"[digito]
+    if m.group(1) in "ABEH":
+        return ctrl == str(digito)
+    return ctrl in (str(digito), "JABCDEFGHI"[digito])
+
+
+def bajar(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": UA_WEB, "Accept": "text/html,*/*", "Accept-Language": "es-ES,es"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.geturl(), r.read(3_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")
+
+
+def texto_html(html):
+    import html as h
+    t = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", html)
+    t = re.sub(r"(?s)<[^>]+>", " ", t)
+    return " ".join(h.unescape(t).split())
+
+
+def datos_pagina(html):
+    """Redes enlazadas, correos, teléfonos, CIF y titular (razón social) de una página."""
+    import html as h
+    crudo = h.unescape(html)
+    texto = texto_html(html)
+    redes = {}
+    for red, rx in REDES.items():
+        for m in rx.finditer(crudo):
+            redes.setdefault(red, set()).add(urllib.parse.unquote(m.group(1)).rstrip("/"))
+    correos = {c.lower() for c in EMAIL_RE.findall(crudo.replace("mailto:", " "))
+               if not re.search(r"\.(png|jpe?g|gif|webp|svg)$|example\.|sentry|wixpress|@\d", c, re.I)}
+    telefonos = set()
+    for m in TELEFONO_ES.finditer(texto):
+        n = "".join(m.groups())
+        if len(n) == 9:
+            telefonos.add("+34" + n)
+    cifs = {c for c in ("".join(m.groups()) for m in CIF_RE.finditer(texto.upper())) if cif_valido(c)}
+    titulares = set()
+    for m in TITULAR_RE.finditer(texto):
+        palabras = m.group(1).split()
+        while palabras and palabras[0].lower().strip(".") in ("el", "la", "los", "las", "de", "por", "con", "en", "este",
+                                                              "esta", "todos", "copyright", "©", "aviso", "titular") \
+                or palabras[0].isdigit():
+            palabras.pop(0)
+        t = " ".join(palabras + [m.group(2)])
+        if palabras and 3 < len(t) < 90:
+            titulares.add(t)
+    return {"redes": {k: sorted(v) for k, v in redes.items()}, "correos": sorted(correos), "telefonos": sorted(telefonos),
+            "cifs": sorted(cifs), "titulares": sorted(titulares)[:5], "titulo": (re.search(r"(?is)<title[^>]*>(.*?)</title>", html)
+                                                                                 or [None, ""])[1].strip()[:200]}
+
+
+def enlaces_internos(html, base):
+    vistos = []
+    for m in re.finditer(r"""href=["']([^"'#]+)["']""", html, re.I):
+        u = urllib.parse.urljoin(base, m.group(1))
+        p = urllib.parse.urlparse(u)
+        if p.scheme in ("http", "https") and p.netloc.lower().removeprefix("www.") == DOMINIO and PAGINAS.search(p.path) \
+                and u not in vistos and not re.search(r"\.(pdf|jpe?g|png|zip)$", p.path, re.I):
+            vistos.append(u)
+    return vistos
+
+
+def ficha_pagina(url, d, titulo, publica, url_ficha=None, fecha=None):
+    """Ficha con lo que dice una página (actual o archivada) y sus pistas para el grafo."""
+    pistas, ents, rels, txt = [], [entidad("dominio", DOMINIO)], [], []
+    id_web = f"web:{url_ficha or url}"
+    ents.append(entidad("web", url_ficha or url, fecha=fecha))
+    rels.append(relacion(id_web, ID, "pagina_de"))
+    if d["titulares"]:
+        txt.append("Titular que figura: " + "; ".join(d["titulares"]))
+        for t in d["titulares"][:2]:
+            pistas.append({"tipo": "empresa", "valor": t, "motivo": "Titular de la web (aviso legal)"})
+            ents.append(entidad("empresa", t.upper(), nombre=t))
+            rels.append(relacion(f"empresa:{t.upper()}", ID, "titular_de", segun="aviso legal", fecha=fecha))
+    if d["cifs"]:
+        txt.append("CIF: " + ", ".join(d["cifs"]))
+        for c in d["cifs"][:2]:
+            pistas.append({"tipo": "empresa", "valor": c, "motivo": "CIF que figura en la web"})
+    for red, cuentas in d["redes"].items():
+        txt.append(f"{red}: " + ", ".join(cuentas[:5]))
+        for a in cuentas[:3]:
+            if red in ("WhatsApp",):
+                pistas.append({"tipo": "telefono", "valor": "+" + a.lstrip("+"), "motivo": "WhatsApp enlazado en la web"})
+                continue
+            if red != "LinkedIn" and re.fullmatch(r"[A-Za-z0-9._\-]{2,64}", a):
+                pistas.append({"tipo": "alias", "valor": a, "motivo": f"Cuenta de {red} enlazada en la web"})
+            ents.append(entidad("cuenta", f"{red}/{a}", red=red, alias=a))
+            rels.append(relacion(f"cuenta:{red}/{a}", ID, "cuenta_de", segun="enlace en la web", fecha=fecha))
+    if d["correos"]:
+        txt.append("Correos: " + ", ".join(d["correos"][:15]))
+        for c in d["correos"][:15]:
+            pistas.append({"tipo": "correo", "valor": c, "motivo": "Publicado en la web"})
+            ents.append(entidad("correo", c))
+            rels.append(relacion(f"correo:{c}", id_web, "publicado_en", fecha=fecha))
+    if d["telefonos"]:
+        txt.append("Teléfonos: " + ", ".join(d["telefonos"][:8]))
+        for t in d["telefonos"][:8]:
+            pistas.append({"tipo": "telefono", "valor": t, "motivo": "Publicado en la web"})
+            ents.append(entidad("telefono", t))
+            rels.append(relacion(f"telefono:{t}", id_web, "publicado_en", fecha=fecha))
+    if not txt:
+        return None
+    # Contexto de cada pista: de qué web sale, en qué página y de qué fecha (si es una copia archivada)
+    donde = f"la web de {DOMINIO}" + (f" (copia archivada de {fecha})" if fecha else "")
+    rel = {"Titular de la web (aviso legal)": f"Titular de {donde}", "CIF que figura en la web": f"CIF que figura en {donde}",
+           "WhatsApp enlazado en la web": f"WhatsApp de contacto en {donde}",
+           "Publicado en la web": None}
+    for p in pistas:
+        if p["motivo"].startswith("Cuenta de "):
+            p["relacion"] = f"Cuenta de {p['motivo'][10:].split(' enlazada')[0]} enlazada en {donde}"
+        elif rel.get(p["motivo"]):
+            p["relacion"] = rel[p["motivo"]]
+        else:
+            p["relacion"] = f"{'Correo' if p['tipo'] == 'correo' else 'Teléfono'} de contacto publicado en {donde}"
+        p.update(organizacion=DOMINIO, fuente=url_ficha or url, **({"fecha": fecha} if fecha else {}))
+    return item("dato", titulo, "\n".join(txt), url=url_ficha or url, confianza=80, publicado_por=publica, pistas=pistas,
+                datos={**d, "pagina": url, "fecha": fecha, "entidades": ents, "relaciones": rels})
+
+
+# ---------- Web actual ----------
+def fuente_web():
+    items, html, base = [], None, None
+    for u in (f"https://{DOMINIO}/", f"https://www.{DOMINIO}/", f"http://{DOMINIO}/"):
+        try:
+            base, html = bajar(u)
+            consultada()
+            break
+        except Exception as e:  # noqa: BLE001
+            log(f"{u}: {e}")
+    if html is None:
+        no_consultada("Web del dominio", "no responde por https ni por http")
+        return []
+    paginas = [(base, html)]
+    for u in enlaces_internos(html, base)[:5]:
+        try:
+            paginas.append(bajar(u))
+            consultada()
+        except Exception as e:  # noqa: BLE001
+            no_consultada(u, str(e)[:100])
+    for u, h in paginas:
+        d = datos_pagina(h)
+        f = ficha_pagina(u, d, f"Web de {DOMINIO}: {urllib.parse.urlparse(u).path or '/'} · {d['titulo'][:90]}",
+                         f"Titular de {DOMINIO}")
+        if f:
+            items.append(f)
+    avisos.append(f"Leídas {len(paginas)} páginas de la web (portada y aviso legal, contacto, quiénes somos…).")
+    return items
+
+
+# ---------- Histórico (Wayback Machine) ----------
+def cdx(params):
+    req = urllib.request.Request("https://web.archive.org/cdx/search/cdx?" + urllib.parse.urlencode(params),
+                                 headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=90) as r:
+        filas = json.loads(r.read() or b"[]")
+    return filas[1:] if filas else []
+
+
+def fecha_wb(ts):
+    return f"{ts[6:8]}/{ts[4:6]}/{ts[:4]}"
+
+
+def fuente_historico():
+    try:
+        meses = cdx({"url": DOMINIO, "output": "json", "fl": "timestamp,statuscode", "filter": "statuscode:200",
+                     "collapse": "timestamp:6"})
+        consultada()
+    except Exception as e:  # noqa: BLE001
+        no_consultada("Wayback Machine", str(e)[:150])
+        return []
+    if not meses:
+        return [item("dato", f"{DOMINIO} · sin capturas en Wayback Machine",
+                     "Internet Archive no tiene ninguna copia de la portada de este dominio.", confianza=70,
+                     url=f"https://web.archive.org/web/*/{DOMINIO}", datos={"capturas": 0, "entidades": [], "relaciones": []})]
+    años = Counter(ts[:4] for ts, _ in meses)
+    primera, ultima = meses[0][0], meses[-1][0]
+    txt = [f"Primera copia: {fecha_wb(primera)} · última: {fecha_wb(ultima)}.",
+           "Meses con copia, por año: " + ", ".join(f"{a}: {n}" for a, n in sorted(años.items()))]
+    huecos = [a for a in range(int(primera[:4]), int(ultima[:4]) + 1) if str(a) not in años]
+    if huecos:
+        txt.append("Años sin ninguna copia (¿web caída o cambio de dueño?): " + ", ".join(map(str, huecos)))
+    items = [item("dato", f"{DOMINIO} · en Internet Archive desde {primera[:4]}", "\n".join(txt), confianza=90,
+                  url=f"https://web.archive.org/web/{primera}/{DOMINIO}", fuentes=[f"https://web.archive.org/web/*/{DOMINIO}"],
+                  publicado_por="Internet Archive (Wayback Machine)",
+                  datos={"primera": primera, "ultima": ultima, "por_año": dict(años),
+                         "entidades": [entidad("dominio", DOMINIO, desde=primera[:8])], "relaciones": []})]
+    # Páginas antiguas que suelen dar el titular y los contactos: la portada más antigua y el aviso legal,
+    # contacto, quiénes somos… en su primera copia.
+    try:
+        todas = cdx({"url": f"{DOMINIO}/*", "output": "json", "fl": "timestamp,original", "filter": "statuscode:200",
+                     "collapse": "urlkey", "limit": "5000"})
+        consultada()
+    except Exception as e:  # noqa: BLE001
+        no_consultada("Wayback Machine (páginas)", str(e)[:150])
+        todas = []
+    elegidas, rutas = [(primera, f"http://{DOMINIO}/")], set()
+    for ts, orig in todas:
+        ruta = urllib.parse.urlparse(orig).path.lower().rstrip("/")
+        clave = re.sub(r"\.(html?|php|aspx?)$", "", ruta)
+        if PAGINAS.search(ruta) and clave not in rutas and not re.search(r"\.(pdf|jpe?g|png|gif|css|js|zip)$", ruta):
+            rutas.add(clave)
+            elegidas.append((ts, orig))
+        if len(elegidas) >= 8:
+            break
+    if ultima != primera:
+        elegidas.insert(1, (ultima, f"http://{DOMINIO}/"))
+    for ts, orig in elegidas:
+        crudo = f"https://web.archive.org/web/{ts}id_/{orig}"
+        vista = f"https://web.archive.org/web/{ts}/{orig}"
+        try:
+            _, h = bajar(crudo, timeout=60)
+            consultada()
+        except Exception as e:  # noqa: BLE001
+            no_consultada(f"Copia de {orig} ({fecha_wb(ts)})", str(e)[:100])
+            continue
+        d = datos_pagina(h)
+        f = ficha_pagina(orig, d, f"Copia del {fecha_wb(ts)} de {urllib.parse.urlparse(orig).path or '/'} · {d['titulo'][:80]}",
+                         f"Titular de {DOMINIO} en {ts[:4]} (copia de Internet Archive)", url_ficha=vista, fecha=ts[:8])
+        if f:
+            items.append(f)
+        time.sleep(1)
+    avisos.append(f"{len(meses)} meses con copia; se leen {len(elegidas)} páginas antiguas (portada, aviso legal, contacto…).")
+    return items
+
+
 try:
-    items = {"whois": fuente_whois, "dns": fuente_dns, "subdominios": fuente_subdominios}[FUENTE]()
+    items = {"whois": fuente_whois, "dns": fuente_dns, "subdominios": fuente_subdominios, "web": fuente_web,
+             "historico": fuente_historico}[FUENTE]()
     emitir(H, items, avisos)
 except Exception as e:  # noqa: BLE001
     log(f"Error: {e!r}")

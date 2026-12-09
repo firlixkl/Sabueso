@@ -76,8 +76,22 @@ CREATE TABLE IF NOT EXISTS evidencias (
     fecha TEXT,
     error TEXT
 );
+-- Relaciones que crea el investigador en el grafo, entre dos datos del caso.
+CREATE TABLE IF NOT EXISTS relaciones (
+    id INTEGER PRIMARY KEY,
+    caso_id INTEGER NOT NULL REFERENCES casos(id) ON DELETE CASCADE,
+    origen TEXT NOT NULL, origen_tipo TEXT NOT NULL, origen_valor TEXT NOT NULL,
+    destino TEXT NOT NULL, destino_tipo TEXT NOT NULL, destino_valor TEXT NOT NULL,
+    tipo TEXT NOT NULL,
+    nota TEXT DEFAULT '',
+    creado TEXT NOT NULL,
+    editado TEXT
+);
 CREATE INDEX IF NOT EXISTS ix_h_caso ON hallazgos(caso_id);
 CREATE INDEX IF NOT EXISTS ix_b_caso ON busquedas(caso_id);
+CREATE INDEX IF NOT EXISTS ix_e_busqueda ON ejecuciones(busqueda_id);
+CREATE INDEX IF NOT EXISTS ix_h_ejecucion ON hallazgos(ejecucion_id);
+CREATE INDEX IF NOT EXISTS ix_r_caso ON relaciones(caso_id);
 """
 
 JSON_CAMPOS = {"fuentes", "pistas", "datos", "avisos", "extra", "cobertura"}

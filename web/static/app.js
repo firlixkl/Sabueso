@@ -75,15 +75,20 @@ function confirmar(titulo, texto, { boton = "CONFIRMAR", extra = null, peligro =
   si.textContent = boton;
   si.className = peligro ? "boton-peligro" : "boton-simple";
   return new Promise((res) => {
+    const terminar = (valor) => {
+      d.removeEventListener("click", fin);
+      d.removeEventListener("cancel", cancelar);
+      if (d.open) d.close();
+      res(valor);
+    };
     const fin = (e) => {
       const b = e.target.closest("button[data-r]");
-      if (!b) return;
-      d.removeEventListener("click", fin);
-      d.close();
-      res(b.dataset.r === "si");
+      if (b) terminar(b.dataset.r === "si");
     };
+    // Con Esc se cancela y se quitan los dos manejadores (antes se quedaba colgado el de clic).
+    const cancelar = (e) => { e.preventDefault(); terminar(false); };
     d.addEventListener("click", fin);
-    d.addEventListener("cancel", () => res(false), { once: true });
+    d.addEventListener("cancel", cancelar);
     d.showModal();
   });
 }
@@ -105,6 +110,7 @@ function irA(ruta) { if (location.hash !== ruta) location.hash = ruta; else enru
 $("#ir-casos").addEventListener("click", () => irA("#/"));
 $("#nav-casos").addEventListener("click", () => irA("#/"));
 $("#nav-conexiones").addEventListener("click", () => irA("#/conexiones"));
+$("#nav-grafo").addEventListener("click", () => irA(estado.ultimoCaso ? `#/grafo/${estado.ultimoCaso}` : "#/grafo"));
 function irSeccion(seccion) {
   if (estado.seccion !== seccion) {
     estado.seccion = seccion;
@@ -138,7 +144,10 @@ async function enrutar() {
 async function enrutarSinCapturar() {
   clearTimeout(estado.sondeo);
   const m = location.hash.match(/^#\/caso\/(\d+)/);
-  if (location.hash.startsWith("#/conexiones")) {
+  const g = location.hash.match(/^#\/grafo(?:\/(\d+))?/);
+  if (g) {
+    await pintarVistaGrafo(g[1] ? Number(g[1]) : null); // grafo.js
+  } else if (location.hash.startsWith("#/conexiones")) {
     estado.caso = null;
     await pintarConexiones();
   } else if (m) {
@@ -415,6 +424,7 @@ function formularioConsulta() {
   const nom = esNombre ? camposNombre() : null;
   const img = esImagen ? camposImagen() : null;
   const origen = esNombre && estado.rellenar ? estado.rellenar.origen : null;
+  const ctxOrigen = esNombre && estado.rellenar ? estado.rellenar.contexto : null;
   estado.rellenar = null;
   const entrada = h("input", { type: "text", id: "q", placeholder: EJEMPLO[estado.tipo], autocomplete: "off", spellcheck: "false" });
   const err = h("div", { class: "error-form", role: "alert" });
@@ -442,6 +452,7 @@ function formularioConsulta() {
     if (esNombre) {
       cuerpo.datos = Object.fromEntries(Object.entries(nom.entradas).map(([k, i]) => [k, i.type === "checkbox" ? i.checked : i.value]));
       if (origen) cuerpo.origen_hallazgo_id = origen;
+      if (origen && ctxOrigen) cuerpo.contexto = ctxOrigen;
     }
     try {
       const b = await api("POST", `/api/casos/${estado.caso.id}/busquedas`, cuerpo);
@@ -471,7 +482,9 @@ function formularioConsulta() {
     h("div", { class: "consulta" },
       esNombre
         ? [nom.persona,
-           origen ? h("div", { class: "origen", style: "margin-top:8px" }, "↳ Pista de una ficha: revisa que el nombre y los apellidos estén cada uno en su casilla.") : null,
+           origen ? h("div", { class: "origen", style: "margin-top:8px" }, "↳ Pista de una ficha: revisa que el nombre y los apellidos estén cada uno en su casilla.",
+             ctxOrigen && (ctxOrigen.relacion || ctxOrigen.motivo) ? h("div", { class: "conf-ctx" }, "Lo que se sabe: ", lineaContexto(ctxOrigen)) : null,
+             ctxOrigen && (ctxOrigen.organizacion || ctxOrigen.cargo) ? h("div", {}, "La empresa y el puesto van en «Afinar»: si salen junto al nombre, la ficha sube de confianza.") : null) : null,
            nom.afinar,
            h("div", { class: "pie-consulta" },
              h("div", { class: "opciones" }, h("span", { class: "rotulo-fila" }, "OPCIONES"), nom.opciones),
@@ -545,7 +558,9 @@ function grupoBusqueda(b) {
   const det = h("details", { class: "grupo", open: estado.abiertos.has(b.id) || !!estado.filtroBusqueda });
   det.addEventListener("toggle", () => { if (det.open) estado.abiertos.add(b.id); else estado.abiertos.delete(b.id); });
   const visibles = b.ejecuciones.filter((e) => !estado.ocultas.has(e.nombre));
-  const estados = visibles.map((e) => {
+  // Las que no han encontrado nada van juntas en una línea gris, sin ocupar sitio.
+  const sinNada = visibles.filter((e) => marcaResultado(e)[1] === "nada");
+  const estados = visibles.filter((e) => !sinNada.includes(e)).map((e) => {
     const [marca, cls] = marcaResultado(e);
     return h("span", { class: cls, title: e.resultado_texto || "" }, `${e.nombre} ${marca} `,
       h("button", { type: "button", onclick: () => verRegistro(e.id) }, e.estado === "error" ? "ver por qué" : "registro"));
@@ -558,7 +573,11 @@ function grupoBusqueda(b) {
       contextoNombre(b) ? h("span", { class: "gmeta" }, contextoNombre(b)) : null,
       h("span", { class: "gmeta" }, `${b.n_hallazgos} fichas · ${fecha(b.creado)}`),
       b.origen ? h("span", { class: "origen" }, `↳ pista de la ficha nº ${num(estado.caso, b.origen.orden)}`) : null),
-    h("div", { class: "estado-herr" }, estados),
+    panelOrigen(b),
+    estados.length ? h("div", { class: "estado-herr" }, estados) : null,
+    sinNada.length ? h("div", { class: "sin-resultados" }, "Sin resultados en: ",
+      sinNada.flatMap((e, i) => [i ? " · " : "", h("button", { type: "button", title: `${e.resultado_texto || "No encontrado"} · ver el registro`,
+        onclick: () => verRegistro(e.id) }, e.nombre)])) : null,
     panelImagen(b),
     panelRelacionados(b),
     panelEnlaces(b),
@@ -586,7 +605,7 @@ function marcaResultado(e) {
   switch (e.resultado || (e.estado === "error" ? "no_consultado" : "")) {
     case "encontrado": if (e.herramienta === "imagen_metadatos") return ["[ficha técnica]", "ok"];
       return [`[${e.n_hallazgos} fichas${fallidas ? ` · ${fallidas} fuentes sin consultar` : ""}]`, fallidas ? "parcial" : "ok"];
-    case "no_encontrado": return ["[no encontrado]", "vacio"];
+    case "no_encontrado": return ["[no encontrado]", "nada"];
     case "incompleto": return [`[no encontrado · ${fallidas} fuentes sin consultar]`, "parcial"];
     case "no_consultado": return ["[no se pudo consultar]", "err"];
     default: return ["[sin resultados · cobertura desconocida]", "parcial"];
@@ -615,6 +634,18 @@ function plegable(clave, clase, abiertoPorDefecto, ...hijos) {
     localStorage.setItem("sabueso.plegados", JSON.stringify([...estado.plegados]));
   });
   return d;
+}
+
+// De dónde viene una búsqueda lanzada desde una pista, con lo que ya se sabía del dato.
+function panelOrigen(b) {
+  const o = b.origen;
+  if (!o) return null;
+  const c = o.contexto;
+  return h("div", { class: "panel-origen" },
+    h("span", { class: "etiqueta" }, "De dónde viene"),
+    c ? h("div", {}, c.sobre ? h("span", { class: "muted" }, `Relacionado con «${c.sobre}»: `) : null, lineaContexto({ ...c, ficha: c.ficha || o.orden }))
+      : h("div", {}, `Pista de la ficha nº ${num(estado.caso, o.orden)}: ${o.titulo || ""}`,
+          enlaceSeguro(o.url) ? [" · ", h("a", { href: o.url, target: "_blank", rel: "noopener noreferrer" }, "fuente ↗")] : null));
 }
 
 function contextoNombre(b) {
@@ -735,6 +766,26 @@ function panelEnlaces(b) {
       h("span", { class: "muted" }, ` · ${e.nota}`)))));
 }
 
+// Contexto de una pista: qué es respecto a lo buscado, su cargo, dónde y de dónde sale.
+const CAMPOS_CTX = ["relacion", "cargo", "organizacion", "fuente", "fecha", "hasta", "segun", "sobre", "ficha", "herramienta", "motivo"];
+const contextoDe = (p) => Object.fromEntries(CAMPOS_CTX.filter((k) => p && p[k] !== undefined && p[k] !== null && p[k] !== "").map((k) => [k, p[k]]));
+function lineaContexto(c, { ficha = true } = {}) {
+  if (!c) return null;
+  const rel = c.relacion || c.motivo || "";
+  const org = c.organizacion && !rel.toLowerCase().includes(String(c.organizacion).toLowerCase()) ? c.organizacion : null;
+  const cargo = c.cargo && !rel.toLowerCase().includes(String(c.cargo).toLowerCase()) ? c.cargo : null;
+  const partes = [rel, cargo, org ? `en ${org}` : null].filter(Boolean).join(" · ");
+  const cuando = c.fecha ? (c.hasta ? ` (${c.fecha} → ${c.hasta})` : ` (${c.fecha})`) : "";
+  const url = enlaceSeguro(c.fuente);
+  let sitio = "";
+  try { sitio = url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch (e) { sitio = ""; }
+  return h("span", { class: "ctx" },
+    h("span", { class: "ctx-rel" }, partes + cuando),
+    c.segun && !partes.includes(c.segun) ? h("span", { class: "muted" }, ` · según ${c.segun}`) : null,
+    url ? [" · ", h("a", { href: url, target: "_blank", rel: "noopener noreferrer", title: url }, `${sitio || "fuente"} ↗`)] : null,
+    ficha && c.ficha ? h("span", { class: "muted" }, ` · ficha nº ${num(estado.caso, c.ficha)}`) : null);
+}
+
 function panelRelacionados(b) {
   const r = (estado.relacionados || {})[b.id];
   if (!r) return null;
@@ -743,17 +794,26 @@ function panelRelacionados(b) {
     .filter(([t]) => r[t] && r[t].length)
     .map(([t, rot]) => h("div", { class: "rel-fila" },
       h("div", { class: "rel-tipo" }, rot),
-      h("div", { class: "rel-valores" }, r[t].map((e) => h("span", { class: "rel-valor",
-          title: [...(e.motivos || []), `Fichas: ${e.fichas.map((o) => num(estado.caso, o)).join(", ")}`].join("\n") },
-        h("b", {}, e.valor),
-        h("span", { class: "muted" }, ` · ${e.herramientas.join(", ")}`),
-        h("button", { class: "seguir", type: "button", disabled: e.ya_buscado,
-          onclick: () => seguirPista({ id: e.origen_id }, { tipo: t, valor: e.valor }) }, e.ya_buscado ? "YA BUSCADO" : "SEGUIR"))))));
+      h("div", { class: "rel-lista" }, r[t].map((e) => {
+        const ctxs = e.contextos || [];
+        const [primero, ...resto] = ctxs;
+        return h("div", { class: "rel-item" },
+          h("div", { class: "rel-cab" },
+            h("b", { class: "rel-v" }, e.valor),
+            h("span", { class: "muted" }, ` · ${e.herramientas.join(", ")}`),
+            h("button", { class: "seguir", type: "button", disabled: e.ya_buscado,
+              title: e.ya_buscado ? "Ya se ha buscado en este caso" : "Busca este dato llevándote lo que ya se sabe de él",
+              onclick: () => seguirPista({ id: e.origen_id }, { tipo: t, valor: e.valor, ...contextoDe(primero) }) },
+              e.ya_buscado ? "YA BUSCADO" : "SEGUIR")),
+          primero ? h("div", { class: "rel-ctx" }, lineaContexto(primero)) : null,
+          resto.length ? h("details", { class: "rel-mas" }, h("summary", {}, `${resto.length} relación${resto.length > 1 ? "es" : ""} más`),
+            resto.map((c) => h("div", { class: "rel-ctx" }, lineaContexto(c)))) : null);
+      }))));
   if (!filas.length) return null;
   return plegable(`relacionados-${b.id}`, "relacionados", true,
     h("summary", { class: "etiqueta" }, `Identidades relacionadas (${filas.length} tipos)`),
     h("div", { class: "muted", style: "font-size:12px;margin-bottom:6px" },
-      "Todo lo que las herramientas han relacionado con este dato (sin contar fichas descartadas). Pasa el ratón para ver de dónde sale cada uno."),
+      "Todo lo que las herramientas han relacionado con este dato (sin contar fichas descartadas): qué es cada uno respecto a lo buscado y de dónde sale. «Seguir» lanza la búsqueda con ese contexto."),
     filas);
 }
 
@@ -764,14 +824,14 @@ function ficha(x) {
   const pistas = (x.pistas || []).map((p) =>
     h("div", { class: "pista" },
       h("span", {}, h("span", { class: "muted" }, `${TIPOS[p.tipo]}: `), h("span", { class: "pv" }, p.valor),
-        p.motivo ? h("span", { class: "muted" }, ` · ${p.motivo}`) : null),
+        p.relacion || p.motivo ? h("span", { class: "pista-ctx" }, " — ", lineaContexto({ ...p, fuente: p.fuente !== x.url ? p.fuente : null }, { ficha: false })) : null),
       h("button", { class: "seguir", type: "button", disabled: p.ya_buscado, title: p.ya_buscado ? "Ya se ha buscado en este caso" : "",
         onclick: () => seguirPista(x, p) }, p.ya_buscado ? "YA BUSCADA" : "SEGUIR ESTA PISTA")));
   const sello = (est, txt, cls) => h("button", {
     class: `sello ${cls}` + (x.estado === est ? " puesto" : ""), type: "button", "aria-pressed": String(x.estado === est),
     onclick: () => marcar(x, x.estado === est ? "pendiente" : est),
   }, h("span", {}, txt));
-  return h("article", { class: `ficha ${x.estado}` },
+  return h("article", { class: `ficha ${x.estado}`, id: `ficha-${x.id}` },
     h("div", { class: "lengueta" }, `${x.herramienta} / ${TIPOS[x.busqueda_tipo] || x.busqueda_tipo}`),
     h("div", { class: "hoja" },
       x.estado !== "pendiente" ? h("div", { class: `sello-grande ${x.estado}`, "aria-hidden": "true" }, x.estado === "valido" ? "VÁLIDO" : "DESCARTADO") : null,
@@ -859,7 +919,7 @@ async function marcar(x, nuevo) {
   try {
     await api("PATCH", `/api/hallazgos/${x.id}`, { estado: nuevo });
     x.estado = nuevo;
-    api("GET", `/api/casos/${estado.caso.id}/relacionados`).then((rel) => { estado.relacionados = rel; pintarResultados(); });
+    api("GET", `/api/casos/${estado.caso.id}/relacionados`).then((rel) => { estado.relacionados = rel; pintarResultados(); }).catch(() => {});
     const r = estado.caso.resumen;
     r.validos = estado.hallazgos.filter((y) => y.estado === "valido").length;
     r.descartados = estado.hallazgos.filter((y) => y.estado === "descartado").length;
@@ -890,25 +950,37 @@ function separarNombre(valor) {
 async function seguirPista(x, p) {
   if (p.tipo === "nombre") {
     // El nombre se revisa antes de buscar: hay que confirmar qué es nombre y qué apellidos.
+    const c = contextoDe(p);
+    const ok = await confirmar("Seguir esta pista",
+      `Se preparará la búsqueda por nombre de «${p.valor}» en Personas. Revisa que el nombre y los apellidos estén cada uno en su casilla y pulsa BUSCAR. ` +
+      ((c.organizacion || c.cargo) ? "La empresa y el puesto ya van en «Afinar» para separarla de otras personas que se llamen igual. " : "") +
+      "La nueva búsqueda quedará enlazada a la ficha de origen. Recuerda que puede ser otra persona con el mismo nombre.",
+      { boton: "PREPARAR", peligro: false, extra: c.relacion || c.motivo ? h("div", { class: "conf-ctx" }, lineaContexto(c)) : null });
+    if (!ok) return;
     estado.tipo = "nombre";
     estado.seccion = "personas";
     localStorage.setItem("sabueso.seccion", "personas");
     marcarNav("#nav-personas");
-    estado.rellenar = { ...separarNombre(p.valor), origen: x.id };
+    // La empresa y el cargo de la pista rellenan «Afinar»: así se separa a esta persona de otras que se llamen igual.
+    const org = p.organizacion && !/^[\w.-]+\.[a-z]{2,}$/i.test(p.organizacion) ? p.organizacion : "";
+    estado.rellenar = { ...separarNombre(p.valor), empresa: org.slice(0, 80), profesion: (p.cargo || "").slice(0, 80), origen: x.id, contexto: contextoDe(p) };
     const f = formularioConsulta();
     $("#form-consulta").replaceWith(f);
     window.scrollTo({ top: 0, behavior: "smooth" });
     f.querySelector("#n-nombre").focus();
+    f.classList.add("resaltado");
+    setTimeout(() => f.classList.remove("resaltado"), 1600);
     return;
   }
   const herrs = estado.herramientas.filter((t) => t.tipos.includes(p.tipo) && t.disponible).map((t) => t.nombre);
+  const ctx = contextoDe(p);
   const ok = await confirmar("Seguir esta pista",
     `Se buscará ${TIPOS[p.tipo].toLowerCase()} «${p.valor}» con ${herrs.join(", ") || "ninguna herramienta disponible"}. ` +
-    "La nueva búsqueda quedará enlazada a la ficha de origen. Recuerda que un mismo dato puede pertenecer a otra persona.",
-    { boton: "BUSCAR", peligro: false });
+    "La nueva búsqueda quedará enlazada a la ficha de origen y llevará lo que ya se sabe del dato. Recuerda que un mismo dato puede pertenecer a otra persona.",
+    { boton: "BUSCAR", peligro: false, extra: ctx.relacion || ctx.motivo ? h("div", { class: "conf-ctx" }, lineaContexto(ctx)) : null });
   if (!ok) return;
   try {
-    const b = await api("POST", `/api/casos/${estado.caso.id}/busquedas`, { tipo: p.tipo, valor: p.valor, origen_hallazgo_id: x.id });
+    const b = await api("POST", `/api/casos/${estado.caso.id}/busquedas`, { tipo: p.tipo, valor: p.valor, origen_hallazgo_id: x.id, contexto: ctx });
     estado.abiertos.add(b.id);
     await refrescar();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -919,9 +991,11 @@ async function borrarBusqueda(b) {
   const ok = await confirmar("Borrar búsqueda",
     `Se borrará la búsqueda «${b.valor}» con sus ${b.n_hallazgos} fichas y su registro técnico. No se puede deshacer.`, { boton: "BORRAR" });
   if (!ok) return;
-  await api("DELETE", `/api/busquedas/${b.id}`);
-  if (estado.filtroBusqueda === b.id) estado.filtroBusqueda = null;
-  await refrescar();
+  try {
+    await api("DELETE", `/api/busquedas/${b.id}`);
+    if (estado.filtroBusqueda === b.id) estado.filtroBusqueda = null;
+    await refrescar();
+  } catch (e) { alert(e.message); }
 }
 
 async function borrarCaso() {
@@ -930,8 +1004,11 @@ async function borrarCaso() {
     `Se eliminará el caso «${c.nombre}» con todas sus búsquedas, fichas y registros. La base de datos se reescribe para que no queden restos. No se puede deshacer.`,
     { boton: "BORRAR CASO" });
   if (!ok) return;
-  await api("DELETE", `/api/casos/${c.id}`);
-  irA("#/");
+  try {
+    await api("DELETE", `/api/casos/${c.id}`);
+    if (estado.ultimoCaso === c.id) estado.ultimoCaso = null;
+    irA("#/");
+  } catch (e) { alert(e.message); }
 }
 
 async function exportarPDF() {
@@ -954,7 +1031,11 @@ async function verRegistro(id) {
   $("#registro-texto").textContent = [r.comando && `$ ${r.comando}`, r.error && `ERROR: ${r.error}`, r.registro || "(sin registro todavía)"]
     .filter(Boolean).join("\n\n");
   const d = $("#dlg-registro");
-  d.addEventListener("click", (e) => { if (e.target.closest("button[data-r]")) d.close(); }, { once: true });
+  // Un solo manejador para siempre: con «once», un clic fuera del botón lo gastaba y CERRAR dejaba de funcionar.
+  if (!d.dataset.listo) {
+    d.addEventListener("click", (e) => { if (e.target.closest("button[data-r]")) d.close(); });
+    d.dataset.listo = "1";
+  }
   d.showModal();
 }
 

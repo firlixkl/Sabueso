@@ -134,3 +134,21 @@ def argumentos(tipos_validos):
 
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+# ---------- Títulos de perfiles de LinkedIn ----------
+# Lo que LinkedIn (o el buscador) añade al título y no es ni el cargo ni la empresa.
+_NO_EMPRESA_LINKEDIN = re.compile(
+    r"^(?:linkedin(?:\s+\w+)?|perfil(?:\s+profesional)?(?:\s+de\s+linkedin)?|.*\bperfil profesional\b.*|"
+    r"(?:ver|view)\s.*perfil.*|.*\bprofile\b.*|\d+\+?\s*(?:contactos|seguidores|connections|followers).*)$", re.I)
+
+
+def partes_linkedin(titulo):
+    """«José Pérez - Ingeniero - Acme | LinkedIn» → ["José Pérez", "Ingeniero", "Acme"].
+
+    Quita lo que añade LinkedIn («| LinkedIn», «- LinkedIn», «LinkedIn España», «Perfil profesional…»)
+    para que «LinkedIn» nunca salga como cargo ni como empresa."""
+    t = re.sub(r"\s*(?:[|·•:]|\s[-–—])\s*(?:linkedin|perfil profesional)\b.*$", "", titulo or "", flags=re.I)
+    t = re.sub(r"\s*\.{3}\s*$|\s*…\s*$", "", t)
+    partes = [p.strip(" ,|·") for p in re.split(r"\s+[-–—|·]\s+", t)]
+    return [p for p in partes if p and not _NO_EMPRESA_LINKEDIN.match(p)]

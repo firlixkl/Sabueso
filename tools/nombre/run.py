@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, "/app")
-from sabueso_out import EMAIL_RE, consultada, emitir, item, log, no_consultada  # noqa: E402
+from sabueso_out import EMAIL_RE, consultada, emitir, item, log, no_consultada, partes_linkedin  # noqa: E402
 from variantes import aparece, buscar_en, diminutivos_de, formas, normal, variantes  # noqa: E402
 
 FUENTES = {
@@ -161,10 +161,11 @@ def alias_de(url, red):
 
 def linkedin_datos(titulo, texto):
     """«José Pérez - Ingeniero - Acme | LinkedIn» → cargo y empresa."""
-    t = re.sub(r"\s*[|·]\s*LinkedIn.*$", "", titulo or "", flags=re.I)
-    partes = [p.strip() for p in re.split(r"\s+[-–—]\s+", t) if p.strip()]
+    partes = partes_linkedin(titulo)
     d = {}
-    if len(partes) >= 2:
+    if len(partes) == 2 and re.search(r"\b(?:S\.?L\.?U?|S\.?A\.?U?|SLL|SLP|S\.?COOP|GmbH|Ltd|Inc|LLC)\.?$", partes[1], re.I):
+        d["empresa"] = partes[1]  # «Nombre – Acme Servicios SL | LinkedIn»: lo segundo es la empresa, no el cargo
+    elif len(partes) >= 2:
         d["cargo"] = partes[1]
     if len(partes) >= 3:
         d["empresa"] = partes[2]
@@ -250,8 +251,9 @@ for q in qs:
             break
         except urllib.error.URLError as e:
             log(f"{q}: {e}")
-            if isinstance(getattr(e, "reason", None), ConnectionRefusedError) or "Name or service" in str(e):
-                emitir(H, error="El buscador local (SearXNG) no responde. Arráncalo con ./sabueso.sh arrancar (sabueso.bat arrancar en Windows) "
+            if isinstance(getattr(e, "reason", None), ConnectionRefusedError) or re.search(
+                    r"Name or service|name resolution|No address associated", str(e)):
+                emitir(H, error="El buscador local (SearXNG) no responde. Arráncalo con ./sabueso.sh arrancar "
                                 "y vuelve a intentarlo.")
                 sys.exit(0)
             if intento == 0:
@@ -291,8 +293,16 @@ for url, r in resultados.items():
     pistas = []
     alias = alias_de(url, red) if red else None
     if alias:
-        pistas.append({"tipo": "alias", "valor": alias, "motivo": f"Usuario de la cuenta de {red}"})
-    pistas += [{"tipo": "correo", "valor": m, "motivo": f"Aparece junto al nombre en {dominio}"}
+        pistas.append({"tipo": "alias", "valor": alias, "motivo": f"Usuario de la cuenta de {red}",
+                       "relacion": f"Posible cuenta de {v['texto']} en {red}", "fuente": url})
+    if red == "LinkedIn" and persona.get("empresa") and 1 < len(persona["empresa"]) < 80 \
+            and not re.search(r"linkedin", persona["empresa"], re.I):
+        pistas.append({"tipo": "empresa", "valor": persona["empresa"], "motivo": "Empresa que figura en su perfil de LinkedIn",
+                       "relacion": f"Donde trabaja {v['texto']}" + (f" como {persona['cargo']}" if persona.get("cargo") else ""),
+                       "cargo": persona.get("cargo"), "fuente": url})
+    pistas += [{"tipo": "correo", "valor": m, "motivo": f"Aparece junto al nombre en {dominio}",
+                "relacion": f"Correo que aparece junto a «{v['texto']}» en {dominio}", "fuente": url,
+                "cargo": persona.get("cargo"), "organizacion": persona.get("empresa")}
                for m in sorted(set(EMAIL_RE.findall(texto)))]
     if red:
         publica = f"Titular de la cuenta de {red} (o quien la creó)"
