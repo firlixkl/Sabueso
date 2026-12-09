@@ -3,7 +3,7 @@
 > 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: LOGO O BANNER DE SABUESO ]]]** 🟥🟥🟥
 > Una imagen ancha (por ejemplo 1280×320) con el nombre y la estética de expediente de la web. Opcional, pero queda muy bien arriba del todo.
 
-**Versión 1.0** · Linux (Kali, Debian, Ubuntu) y Windows 10/11 · todo en local, con Docker
+**Versión 1.0** · Linux (Kali, Debian, Ubuntu) y Windows 10/11 · todo en local, con Docker · licencia GPL v3
 
 Herramienta OSINT local para investigar **personas** (nombre y apellidos, alias, correo, teléfono o imagen) y
 **empresas** (denominación o CIF, y su dominio).
@@ -25,7 +25,7 @@ que solo se enciende mientras busca.
 - [Arranque rápido](#arranque-rápido): [Linux](#1-instalar) · [Windows](#sabueso-en-windows) · [Usar](#2-usar) · [Conexiones](#conexiones-opcional-desde-la-web)
 - [Cómo se usa](#cómo-se-usa): personas, empresas, fichas y evidencias, pistas, [grafo de relaciones](#grafo-de-relaciones), informe PDF
 - [Cómo está hecho](#cómo-está-hecho) · [Añadir una herramienta](#añadir-una-herramienta)
-- [Limitaciones conocidas](#limitaciones-conocidas) · [Licencias de terceros](#licencias-de-terceros)
+- [Limitaciones conocidas](#limitaciones-conocidas) · [Licencia](#licencia) · [Licencias de terceros](#licencias-de-terceros)
 
 ## Arranque rápido
 
@@ -366,6 +366,12 @@ fecha y si fue nombramiento o cese), `antes_llamada`, `web_de`, `titular_de`, `c
   fallara, la herramienta avisa y sigue con el buscador (y Hunter.io). Los empleados salen de lo que LinkedIn deja ver
   en los buscadores: no es la plantilla completa. Los correos deducidos hay que comprobarlos.
 - **Subdominios**: crt.sh se satura a menudo; si no responde, se usa Cert Spotter (con límite de consultas por hora).
+
+## Licencia
+
+Sabueso es software libre con licencia **GNU GPL v3** ([LICENSE](LICENSE)): puedes usarlo, estudiarlo, modificarlo y
+redistribuirlo como quieras, también con fines comerciales. A cambio, todo lo que distribuyas basado en Sabueso (una
+versión modificada o un programa que lo incluya) tiene que publicarse con la misma licencia y con su código fuente.
 
 ## Licencias de terceros
 

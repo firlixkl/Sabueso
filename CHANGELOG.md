@@ -2,7 +2,7 @@
 
 ## 1.0 · diciembre de 2026
 
-Primera versión completa de Sabueso.
+Primera versión completa de Sabueso, con licencia GNU GPL v3.
 
 **Personas**
 - Búsqueda por **nombre y apellidos** con el buscador local SearXNG: web general, LinkedIn, boletines y BORME,
