@@ -3,7 +3,14 @@
 Contrato: cada contenedor recibe `<tipo> <valor>` y escribe en stdout UNA línea
 que empieza por MARCA seguida de un JSON:
 
-    {"herramienta": str, "items": [...], "avisos": [...], "error": str|null}
+    {"herramienta": str, "items": [...], "avisos": [...], "error": str|null,
+     "resultado": "encontrado|no_encontrado|incompleto|no_consultado",
+     "cobertura": {"consultadas": int, "fallidas": [{"fuente": str, "motivo": str}]}}
+
+«No encontrado» y «no se pudo consultar» son cosas distintas: cada herramienta
+apunta con consultada() las fuentes que respondieron y con no_consultada() las
+que no (caídas, límites de consultas, bloqueos, errores). Así, cero fichas solo
+significa «no encontrado» cuando todas las fuentes respondieron de verdad.
 
 Todo lo demás (salida de la propia herramienta) va a stderr y se guarda como
 registro técnico de la ejecución.
@@ -62,12 +69,59 @@ def item(tipo, titulo, detalle="", url=None, fuentes=None, publicado_por="",
     }
 
 
+# ---------- Cobertura: qué fuentes se pudieron consultar ----------
+_consultadas = 0
+_fallidas = []
+
+
+def consultada(n=1):
+    """Apunta n fuentes (sitios, servicios o consultas) que respondieron bien."""
+    global _consultadas
+    _consultadas += n
+
+
+def no_consultada(fuente, motivo):
+    """Apunta una fuente que NO se pudo consultar: su silencio no significa «no encontrado»."""
+    _fallidas.append({"fuente": str(fuente), "motivo": str(motivo)[:200]})
+
+
+def resultado(items, error, consultadas, fallidas):
+    if error:
+        return "no_consultado"
+    if items:
+        return "encontrado"
+    if fallidas and not consultadas:
+        return "no_consultado"
+    return "incompleto" if fallidas else "no_encontrado"
+
+
+def entidad(tipo, valor, **props):
+    """Un nodo para el grafo de relaciones: se identifica por «tipo:valor».
+
+    tipo: imagen | dispositivo | lugar | persona | web | cuenta | correo | alias | telefono |
+          empresa | dominio | subdominio | ip | organizacion | servicio
+    """
+    return {"id": f"{tipo}:{valor}", "tipo": tipo, "valor": valor, **{k: v for k, v in props.items() if v}}
+
+
+def relacion(origen, destino, tipo, **props):
+    """Una arista del grafo entre dos entidades (por su id): «imagen:… —hecha_con→ dispositivo:…»."""
+    return {"origen": origen, "destino": destino, "tipo": tipo, **{k: v for k, v in props.items() if v}}
+
+
 def emitir(herramienta, items=None, avisos=None, error=None):
+    items = items or []
+    if not error and not items and _fallidas and not _consultadas:
+        # Ninguna fuente respondió: no es «no encontrado», es que no se pudo consultar.
+        error = "No se pudo consultar ninguna fuente: " + "; ".join(
+            f"{f['fuente']} ({f['motivo']})" for f in _fallidas[:6])
     sys.stdout.write(MARCA + json.dumps({
         "herramienta": herramienta,
-        "items": items or [],
+        "items": items,
         "avisos": avisos or [],
         "error": error,
+        "resultado": resultado(items, error, _consultadas, _fallidas),
+        "cobertura": {"consultadas": _consultadas, "fallidas": _fallidas},
     }, ensure_ascii=False, default=str) + "\n")
     sys.stdout.flush()
 

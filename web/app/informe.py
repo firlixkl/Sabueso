@@ -1,4 +1,6 @@
 """Informe PDF del caso (WeasyPrint + plantilla Jinja2)."""
+import base64
+import io
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,6 +24,21 @@ def _fecha(iso):
 
 _env.filters["fecha"] = _fecha
 _env.globals["TIPOS"] = TIPOS
+
+
+def miniatura(ruta, ancho=900, alto=1000):
+    """Parte superior de la captura, reducida, como data: URI (para que el PDF no pese demasiado)."""
+    try:
+        from PIL import Image
+        with Image.open(ruta) as im:
+            im = im.convert("RGB")
+            im = im.crop((0, 0, im.width, min(im.height, int(im.width * alto / ancho))))
+            im.thumbnail((ancho, alto))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=78, optimize=True)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:  # noqa: BLE001 (sin miniatura, el informe sigue con la huella y la ruta)
+        return None
 
 
 def generar(caso, hallazgos, pendientes=True, descartados=False, relacionados=None):

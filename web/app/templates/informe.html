@@ -46,6 +46,8 @@ td { border-bottom: 1px dotted #6A5A45; padding: 1.5mm 2mm; vertical-align: top;
 .estado.valido { color: #2F5D2A; } .estado.descartado { color: #8E2A1C; } .estado.pendiente { color: #6A5A45; }
 .salto { page-break-before: always; }
 code { font-family: "Courier Prime", monospace; font-size: 8pt; word-break: break-all; }
+img.captura { display: block; max-width: 100%; max-height: 90mm; margin-top: 3mm; border: 1px solid #C9B994;
+              object-fit: contain; object-position: top left; }
 </style>
 </head>
 <body>
@@ -89,19 +91,59 @@ code { font-family: "Courier Prime", monospace; font-size: 8pt; word-break: brea
   y planes de numeración) y Sabueso normaliza sus resultados en fichas. La confianza es una estimación: parte de cómo
   detecta cada herramienta el dato y sube cuando varias herramientas coinciden. Las búsquedas encadenadas solo se
   lanzaron cuando el analista eligió «seguir esta pista».</p>
+  <p>Una herramienta sin fichas no significa lo mismo en todos los casos: <b>no encontrado</b> quiere decir que todas
+  sus fuentes respondieron y ninguna tenía el dato; <b>no se pudo consultar</b>, que la herramienta o sus fuentes no
+  respondieron (caídas, límites de consultas, bloqueos), así que no se sabe. El anexo técnico detalla qué fuentes
+  quedaron sin consultar.</p>
+  <p>Cada ficha lleva su <b>fecha de obtención</b> y una <b>huella SHA-256</b> de su contenido tal como lo devolvió la
+  herramienta. Cuando la ficha tiene una página, Sabueso la abre en un navegador sin sesión y guarda una
+  <b>captura</b> (o el documento original) con su fecha y su propia huella SHA-256. Los archivos están en
+  <code>data/evidencias/{{ caso.id }}/</code>; cualquiera puede recalcular la huella (por ejemplo, con
+  <code>sha256sum</code>) y comprobar que coincide con la de este informe.</p>
 
   <h2 style="margin-top: 8mm;">2. Registro de búsquedas</h2>
   <table>
     <tr><th>Fecha</th><th>Tipo</th><th>Valor</th><th>Herramientas</th><th>Hallazgos</th><th>Origen</th></tr>
     {% for b in caso.busquedas|reverse %}
     <tr>
-      <td>{{ b.creado|fecha }}</td><td>{{ TIPOS.get(b.tipo, b.tipo) }}</td><td>{{ b.valor }}{% set x = b.extra or {} %}{% set ctx = [x.ciudad, x.empresa, x.profesion]|select|list %}{% if ctx %}<br><span class="muted">{{ ctx|join(' · ') }}</span>{% endif %}</td>
-      <td>{% for e in b.ejecuciones %}{{ e.nombre }}{% if e.estado == 'error' %} (error){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{{ b.creado|fecha }}</td><td>{{ TIPOS.get(b.tipo, b.tipo) }}</td><td>{% set x = b.extra or {} %}{% if b.tipo == 'imagen' %}{{ x.nombre }}<br><span class="muted">SHA-256 {{ b.valor[:16] }}…</span>{% else %}{{ b.valor }}{% endif %}{% set ctx = [x.ciudad, x.empresa, x.profesion]|select|list %}{% if ctx %}<br><span class="muted">{{ ctx|join(' · ') }}</span>{% endif %}</td>
+      <td>{% for e in b.ejecuciones %}{{ e.nombre }} <span class="muted">({{ e.resultado_texto|lower or e.estado }}{% if e.cobertura and e.cobertura.fallidas %}; {{ e.cobertura.fallidas|length }} fuentes sin consultar{% endif %})</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
       <td>{{ b.n_hallazgos }}</td>
       <td>{% if b.origen %}Pista de la ficha {{ '%03d'|format(caso.id) }}-{{ b.origen.orden }}{% else %}Manual{% endif %}</td>
     </tr>
     {% endfor %}
   </table>
+
+  {% set imgs = caso.busquedas|selectattr('tipo', 'equalto', 'imagen')|list %}
+  {% if imgs %}
+  <h2 style="margin-top: 8mm;">Imágenes analizadas</h2>
+  <p class="muted">Cada imagen se guardó sin modificar en el equipo del analista. El SHA-256 permite comprobar que el
+  archivo es el mismo que se analizó.</p>
+  {% for b in imgs|reverse %}{% set x = b.extra or {} %}
+  <table class="imagen-informe">
+    <tr>
+      <td style="width: 62mm;">{% if b.miniatura %}<img src="{{ b.miniatura }}" style="max-width: 58mm; max-height: 58mm;">{% else %}<span class="muted">Sin vista previa ({{ (x.ext or '')|upper }})</span>{% endif %}</td>
+      <td>
+        <b>{{ x.nombre }}</b><br>
+        SHA-256: <span style="font-family: monospace; font-size: 8pt;">{{ b.valor }}</span><br>
+        Formato: {{ (x.ext or '')|upper }} · {{ x.bytes }} bytes<br>
+        Recibida: {{ x.recibida|fecha }} · {% if x.origen == 'url' %}descargada de <a href="{{ x.url }}">{{ x.url }}</a>{% else %}archivo aportado por el analista{% endif %}
+        {% for v in b.vinculos or [] %}<br><b>Relación:</b> {{ v.motivos|join('; ') }} que «{{ v.nombre }}».{% endfor %}
+      </td>
+    </tr>
+  </table>
+  {% if b.tecnica %}
+  <h3>Ficha técnica de «{{ x.nombre }}»</h3>
+  <table>
+    {% for sec in b.tecnica.datos.secciones if sec.clave != 'huella' %}
+    <tr><td style="width: 45mm; vertical-align: top;"><b>{{ sec.titulo }}</b></td>
+      <td style="white-space: pre-line;">{{ sec.texto }}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="muted">Huella de la ficha técnica: {{ b.tecnica.huella }}</p>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
 </section>
 
 {% if relacionados %}
@@ -111,7 +153,7 @@ code { font-family: "Courier Prime", monospace; font-size: 8pt; word-break: brea
   con las herramientas que los respaldan. Que un dato aparezca aquí no prueba que sea de la misma persona.</p>
   {% for b in caso.busquedas|reverse %}{% set r = relacionados.get(b.id) %}
   {% if r and (r.alias or r.correo or r.telefono or r.nombre) %}
-  <h3>{{ TIPOS.get(b.tipo, b.tipo) }}: {{ b.valor }}</h3>
+  <h3>{{ TIPOS.get(b.tipo, b.tipo) }}: {% if b.tipo == 'imagen' %}{{ (b.extra or {}).nombre }}{% else %}{{ b.valor }}{% endif %}</h3>
   <table>
     <tr><th>Tipo</th><th>Valor</th><th>Herramientas</th><th>Fichas</th><th>¿Buscado?</th></tr>
     {% for t, nombre_t in [("nombre", "Nombre"), ("alias", "Alias"), ("correo", "Correo"), ("telefono", "Teléfono")] %}
@@ -137,7 +179,11 @@ code { font-family: "Courier Prime", monospace; font-size: 8pt; word-break: brea
     <div class="cab"><span>Ficha nº {{ '%03d'|format(caso.id) }}-{{ h.orden }} · {{ h.herramienta }}</span>
       <span class="estado {{ h.estado }}">{{ {'valido': 'VÁLIDO', 'descartado': 'DESCARTADO', 'pendiente': 'PENDIENTE'}[h.estado] }}</span></div>
     <div class="tit">{{ h.titulo }}</div>
-    {% if h.detalle %}<div>{{ h.detalle }}</div>{% endif %}
+    {% if h.miniatura_uri %}<table style="width: auto;"><tr>
+      {% for b in caso.busquedas if b.id == h.busqueda_id and b.miniatura %}<td style="border: 0;"><img src="{{ b.miniatura }}" style="max-height: 40mm; max-width: 55mm;"><br><span class="muted">Imagen buscada</span></td>{% endfor %}
+      <td style="border: 0;"><img src="{{ h.miniatura_uri }}" style="max-height: 40mm; max-width: 55mm;"><br><span class="muted">Encontrada · parecido {{ h.datos.similitud }} %</span></td>
+    </tr></table>{% endif %}
+    {% if h.detalle %}<div style="white-space: pre-line;">{{ h.detalle }}</div>{% endif %}
     <dl>
       <dt>Qué se encontró</dt><dd>{{ h.tipo|replace('_', ' ')|capitalize }}</dd>
       <dt>Cómo</dt><dd>{{ h.herramienta }} al buscar {{ TIPOS.get(h.busqueda_tipo, h.busqueda_tipo)|lower }} «{{ h.busqueda_valor }}» ({{ h.creado|fecha }})</dd>
@@ -149,7 +195,17 @@ code { font-family: "Courier Prime", monospace; font-size: 8pt; word-break: brea
       {% if h.datos and h.datos.consultar %}<dt>Contraseña</dt><dd>Filtrada (no incluida en el informe). Consultable en:
         {% for c in h.datos.consultar %}<a href="{{ c.url }}">{{ c.nombre }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
       {% if h.nota %}<dt>Nota</dt><dd>{{ h.nota }}</dd>{% endif %}
+      <dt>Obtenida</dt><dd>{{ h.creado|fecha }}</dd>
+      <dt>SHA-256 ficha</dt><dd>{% if h.huella %}<code>{{ h.huella }}</code>{% if h.integra == false %} <b style="color:#8E2A1C">· NO COINCIDE: la ficha ha cambiado</b>{% else %} · íntegra{% endif %}{% else %}<span class="muted">ficha anterior a las huellas</span>{% endif %}</dd>
+      {% set v = h.evidencia %}
+      {% if v and v.archivo %}
+      <dt>{{ 'Documento' if v.tipo == 'documento' else 'Captura' }}</dt><dd>{{ v.fecha|fecha }} · <code>{{ v.ruta }}</code>{% if v.url_final and v.url_final != h.url %}<br><span class="muted">Redirigió a {{ v.url_final }}</span>{% endif %}</dd>
+      <dt>SHA-256 {{ 'documento' if v.tipo == 'documento' else 'captura' }}</dt><dd><code>{{ v.sha256 }}</code></dd>
+      {% if v.html_sha256 %}<dt>SHA-256 HTML</dt><dd><code>{{ v.html_sha256 }}</code></dd>{% endif %}
+      {% elif v and v.estado == 'error' %}<dt>Captura</dt><dd class="muted">No se pudo capturar: {{ v.error }}</dd>
+      {% elif v and v.estado == 'sin_url' %}<dt>Captura</dt><dd class="muted">Sin página que capturar</dd>{% endif %}
     </dl>
+    {% if v and v.archivo and v.tipo != 'documento' and v.imagen %}<img class="captura" src="{{ v.imagen }}" alt="Captura de {{ h.url }}">{% endif %}
   </div>
   {% endfor %}
 </section>
@@ -160,10 +216,14 @@ code { font-family: "Courier Prime", monospace; font-size: 8pt; word-break: brea
   <h2>Anexo técnico</h2>
   <p class="muted">Comandos ejecutados y su resultado, para poder reproducir cada búsqueda.</p>
   <table>
-    <tr><th>Herramienta</th><th>Inicio</th><th>Fin</th><th>Estado</th><th>Comando</th></tr>
+    <tr><th>Herramienta</th><th>Inicio</th><th>Fin</th><th>Resultado</th><th>Comando</th></tr>
     {% for b in caso.busquedas|reverse %}{% for e in b.ejecuciones %}
     <tr><td>{{ e.nombre }}</td><td>{{ e.inicio|fecha }}</td><td>{{ e.fin|fecha }}</td>
-      <td>{{ e.estado }}{% if e.error %}: {{ e.error[:160] }}{% endif %}{% for a in e.avisos or [] %}<br><span class="muted">{{ a[:200] }}</span>{% endfor %}</td>
+      <td><b>{{ e.resultado_texto or e.estado }}</b>{% if e.error %}: {{ e.error[:160] }}{% endif %}
+        {% set cob = e.cobertura or {} %}{% if cob.consultadas is defined %}<br><span class="muted">Fuentes que respondieron: {{ cob.consultadas }}{% if cob.fallidas %} · sin consultar: {{ cob.fallidas|length }}{% endif %}</span>{% endif %}
+        {% for f in (cob.fallidas or [])[:25] %}<br><span class="muted">✗ {{ f.fuente }}: {{ f.motivo[:120] }}</span>{% endfor %}{% if (cob.fallidas or [])|length > 25 %}<br><span class="muted">… y {{ cob.fallidas|length - 25 }} más</span>{% endif %}
+        {% for a in e.avisos or [] %}<br><span class="muted">{{ a[:200] }}</span>{% endfor %}
+        {% if e.salida_sha256 %}<br><span class="muted">SHA-256 de la respuesta: <code>{{ e.salida_sha256 }}</code></span>{% endif %}</td>
       <td><code>{{ e.comando or '' }}</code></td></tr>
     {% endfor %}{% endfor %}
   </table>

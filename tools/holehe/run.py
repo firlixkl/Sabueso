@@ -4,7 +4,7 @@ import os
 import sys
 
 sys.path.insert(0, "/app")
-from sabueso_out import argumentos, ejecutar, emitir, item  # noqa: E402
+from sabueso_out import argumentos, consultada, ejecutar, emitir, item, no_consultada  # noqa: E402
 
 H = "Holehe"
 tipo, correo = argumentos(["correo"])
@@ -26,8 +26,11 @@ with open(ficheros[0], encoding="utf-8") as f:
     for fila in csv.DictReader(f):
         dominio = fila.get("domain")
         if fila.get("rateLimit") == "True":
+            # Holehe marca así tanto los límites de consultas como los errores del servicio.
             limitados.append(dominio)
+            no_consultada(dominio, "límite de consultas o error del servicio")
             continue
+        consultada()
         if fila.get("exists") != "True":
             continue
         metodo = METODO.get(fila.get("method"), fila.get("method") or "consulta")

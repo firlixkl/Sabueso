@@ -103,6 +103,34 @@ services:
     <<: *herramienta
     build: { context: ./tools, dockerfile: nombre/Dockerfile }
     image: sabueso/nombre:latest
+  # Búsqueda por imagen: metadatos (se ejecuta sin red) y búsqueda inversa (Yandex, Bing, TinEye)
+  imagen:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: imagen/Dockerfile }
+    image: sabueso/imagen:latest
+
+  # Búsqueda de empresas: BORME, directorios (CIF, web oficial) y OpenCorporates. Usa el buscador local.
+  empresa:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: empresa/Dockerfile }
+    image: sabueso/empresa:latest
+  # Búsqueda por dominio: whois/RDAP, DNS y alojamiento, subdominios en certificados públicos
+  dominio:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: dominio/Dockerfile }
+    image: sabueso/dominio:latest
+
+  # Correos y empleados de un dominio (theHarvester, buscador local, Hunter.io) y patrón de los correos
+  correos:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: correos/Dockerfile }
+    image: sabueso/correos:latest
+
+  # Capturas de las páginas de cada ficha (Chromium sin interfaz): evidencia con fecha y SHA-256.
+  captura:
+    <<: *herramienta
+    build: { context: ./tools, dockerfile: captura/Dockerfile }
+    image: sabueso/captura:latest
 
 networks:
   buscador:

@@ -4,7 +4,8 @@ import unicodedata
 from collections import defaultdict
 from urllib.parse import quote_plus, urlparse
 
-TIPOS = {"nombre": "Nombre", "alias": "Alias", "correo": "Correo", "telefono": "Teléfono"}
+TIPOS = {"nombre": "Nombre", "alias": "Alias", "correo": "Correo", "telefono": "Teléfono", "imagen": "Imagen",
+         "empresa": "Empresa", "dominio": "Dominio"}
 
 _VALIDOS = {
     "alias": re.compile(r"^[A-Za-z0-9._\-]{1,64}$"),
@@ -12,7 +13,11 @@ _VALIDOS = {
     "telefono": re.compile(r"^\+?[0-9][0-9 ()\-.]{5,22}$"),
     # Letras (con tildes), espacios, guion, apóstrofo y punto: «María José», «O'Neill», «de la Fuente»
     "nombre": re.compile(r"^[^\W\d_]+(?:[ '’.\-]+[^\W\d_]+)*\.?$"),
+    # Denominación social («Acme Servicios, S.L.», «L'Àvia 2000 SA») o CIF
+    "empresa": re.compile(r"^[^<>\"{}\\|;]{2,120}$"),
+    "dominio": re.compile(r"^(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"),
 }
+CIF = re.compile(r"^[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]$")
 EMAIL = re.compile(r"(?<![\w*])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(?![\w*])")
 # Correos de sistema que aparecen en perfiles pero no pertenecen a nadie.
 CORREO_SISTEMA = re.compile(r"^(no-?reply|yes-?reply|reply|donotreply|support|soporte|info|contact|contacto|admin|"
@@ -30,17 +35,28 @@ def normalizar(tipo, valor):
         valor = re.sub(r"[ ()\-.]", "", valor)
     elif tipo == "nombre":
         valor = " ".join(valor.split())
+    elif tipo == "empresa":
+        valor = " ".join(valor.split())
+        cif = re.sub(r"[\s.\-]", "", valor).upper()
+        if CIF.match(cif):
+            valor = cif
+    elif tipo == "dominio":
+        # Acepta una URL entera: «https://www.acme.es/contacto» → «acme.es»
+        valor = re.sub(r"^[a-z]+://", "", valor.lower()).split("/")[0].split("?")[0].split(":")[0]
+        valor = valor.strip(".").removeprefix("www.")
     return valor
 
 
 def validar(tipo, valor):
-    if tipo not in TIPOS:
+    if tipo not in _VALIDOS:
         return "Tipo de búsqueda desconocido."
     if not _VALIDOS[tipo].match(valor or ""):
         return {"alias": "El alias solo puede tener letras, números, punto, guion y guion bajo.",
                 "correo": "El correo no parece válido.",
                 "telefono": "El teléfono debe tener solo números (con prefijo +34 si es extranjero).",
-                "nombre": "El nombre solo puede tener letras, espacios, guiones y apóstrofos."}[tipo]
+                "nombre": "El nombre solo puede tener letras, espacios, guiones y apóstrofos.",
+                "empresa": "Escribe la denominación de la empresa (2 a 120 caracteres) o su CIF.",
+                "dominio": "El dominio no parece válido. Escríbelo así: empresa.es"}[tipo]
     if tipo == "nombre" and len(valor.split()) < 2:
         return "Escribe al menos el nombre y el primer apellido."
     return None
@@ -106,7 +122,29 @@ def clave_valor(tipo, valor):
         return re.sub(r"\D", "", valor)[-9:]
     if tipo == "nombre":
         return " ".join(re.sub(r"[^a-z0-9ñ ]", " ", sin_tildes(valor)).split())
+    if tipo == "empresa":
+        return nucleo_empresa(valor)
+    if tipo == "dominio":
+        return valor.removeprefix("www.")
     return valor
+
+
+_FORMAS = (("sociedad limitada unipersonal", "slu"), ("sociedad anonima unipersonal", "sau"),
+           ("sociedad limitada", "sl"), ("sociedad anonima", "sa"), ("sociedad cooperativa", "scoop"))
+_SIGLAS = {"sl", "sa", "slu", "sau", "sll", "sal", "slne", "slp", "sap", "scoop", "coop", "sc", "scp", "cb", "srl"}
+
+
+def nucleo_empresa(valor):
+    """«Acme Servicios, S.L.» y «ACME SERVICIOS SL» → «acme servicios» (para no repetir búsquedas)."""
+    t = sin_tildes(str(valor or "")).lower()
+    t = re.sub(r"\b([a-z])\.\s?(?=[a-z]\b\.?)", r"\1", t)
+    t = " ".join(re.sub(r"[^a-z0-9ñ ]+", " ", t).split())
+    for largo, corto in _FORMAS:
+        t = t.replace(largo, corto)
+    p = t.split()
+    while len(p) > 1 and p[-1] in _SIGLAS:
+        p.pop()
+    return " ".join(p)
 
 
 def etiqueta_confianza(c):
@@ -199,7 +237,8 @@ def relacionados(hallazgos, busquedas=()):
     for h in hallazgos:
         if h.get("estado") == "descartado":
             continue
-        b = res.setdefault(h["busqueda_id"], {"alias": {}, "correo": {}, "telefono": {}, "nombre": {}})
+        b = res.setdefault(h["busqueda_id"], {"alias": {}, "correo": {}, "telefono": {}, "nombre": {}, "empresa": {},
+                                              "dominio": {}})
         for p in h.get("pistas") or []:
             e = b[p["tipo"]].setdefault(clave_valor(p["tipo"], p["valor"]),
                                         {"valor": p["valor"], "herramientas": set(), "fichas": [],
@@ -229,9 +268,37 @@ def _g(q, **extra):
     return "https://www.google.com/search?" + "&".join([f"q={quote_plus(q)}"] + [f"{k}={v}" for k, v in extra.items()])
 
 
+def enlaces_imagen(d):
+    """Búsqueda inversa a mano. Con URL, la imagen va ya cargada; con archivo, se abre el buscador para arrastrarla."""
+    u = d.get("url")
+    if u:
+        q = quote_plus(u)
+        enlaces = [
+            ("Google Lens", f"https://lens.google.com/uploadbyurl?url={q}", "El que más encuentra, sobre todo caras y lugares."),
+            ("Bing Visual Search", f"https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:{q}", "Páginas que incluyen la imagen."),
+            ("Yandex Imágenes", f"https://yandex.com/images/search?rpt=imageview&url={q}", "Muy bueno con caras y con webs de Europa del Este."),
+            ("TinEye", f"https://tineye.com/search?url={q}", "Copias exactas, con la fecha en que vio cada una por primera vez."),
+        ]
+    else:
+        enlaces = [
+            ("Google Lens", "https://lens.google.com/", "Arrastra la imagen (botón «Descargar» de arriba). El que más encuentra."),
+            ("Bing Visual Search", "https://www.bing.com/visualsearch", "Arrastra la imagen: páginas que la incluyen."),
+            ("Yandex Imágenes", "https://yandex.com/images/", "Pulsa el icono de la cámara y sube la imagen. Muy bueno con caras."),
+            ("TinEye", "https://tineye.com/", "Sube la imagen: copias exactas con la fecha en que las vio."),
+        ]
+    enlaces.append(("FotoForensics", "https://fotoforensics.com/", "Análisis de nivel de error (ELA) para ver zonas retocadas."))
+    return [{"nombre": e[0], "url": e[1], "nota": e[2]} for e in enlaces]
+
+
 def enlaces_preparados(b):
     """Enlaces listos para abrir a mano: sitios que no dejan buscar a los robots o piden sesión."""
     d = b.get("extra") or {}
+    if b.get("tipo") == "imagen":
+        return enlaces_imagen(d)
+    if b.get("tipo") == "empresa":
+        return enlaces_empresa(b["valor"])
+    if b.get("tipo") == "dominio":
+        return enlaces_dominio(b["valor"])
     if b.get("tipo") != "nombre" or not d.get("nombre"):
         return []
     n, a1, a2 = d["nombre"], d["apellido1"], d.get("apellido2", "")
@@ -256,3 +323,47 @@ def enlaces_preparados(b):
         ("Esquelas", _g(f'"{completo}" esquela OR fallecimiento OR "en paz descanse"'), "Esquelas y obituarios, que suelen nombrar a la familia."),
     ]
     return [{"nombre": e[0], "url": e[1], "nota": e[2]} for e in enlaces if e]
+
+
+def enlaces_empresa(valor):
+    """Registros y directorios para abrir a mano: muchos no dejan buscar a los robots."""
+    q = quote_plus(valor)
+    cif = CIF.match(valor or "")
+    lista = [
+        ("BORME en Google", _g(f'"{valor}" site:boe.es/borme'), "Los BORME (PDF) donde sale la empresa."),
+        ("Buscador del BOE", "https://www.boe.es/buscar/", "Búsqueda oficial en el BOE y el BORME."),
+        ("LibreBORME", _g(f'"{valor}" site:librebor.me'), "Historial de cargos y actos de la empresa leídos del BORME."),
+        ("Infocif", _g(f'"{valor}" site:infocif.es'), "CIF, domicilio, cargos y cuentas resumidas."),
+        ("Empresia", _g(f'"{valor}" site:empresia.es'), "Administradores y empresas relacionadas."),
+        ("eInforma", _g(f'"{valor}" site:einforma.com'), "Ficha básica gratuita: CIF, domicilio, actividad (CNAE)."),
+        ("OpenCorporates", "https://opencorporates.com/companies?jurisdiction_code=es&q=" + q, "Registro mercantil y cargos (también de otros países)."),
+        ("Registradores · nota simple", "https://sede.registradores.org/site/mercantil",
+         "Nota simple oficial del Registro Mercantil (de pago, unos euros)."),
+        ("Google: noticias y sentencias", _g(f'"{valor}" (sentencia OR condena OR concurso OR embargo OR sanción)'),
+         "Concursos, sentencias, sanciones y noticias de la empresa."),
+        ("Google: CIF y teléfono", _g(f'"{valor}" (CIF OR NIF OR teléfono OR "@")'), "Datos de contacto publicados."),
+        ("LinkedIn (con tu sesión)", "https://www.linkedin.com/search/results/companies/?keywords=" + q,
+         "Página de la empresa y sus empleados."),
+    ]
+    if cif:
+        lista.insert(1, ("VIES · censo de IVA europeo", "https://ec.europa.eu/taxation_customs/vies/#/vat-validation",
+                         "Comprueba el CIF (país ES) en el censo de operadores intracomunitarios."))
+    return [{"nombre": e[0], "url": e[1], "nota": e[2]} for e in lista]
+
+
+def enlaces_dominio(d):
+    q = quote_plus(d)
+    lista = [
+        ("Whois (ICANN)", f"https://lookup.icann.org/en/lookup?name={q}", "Registro oficial del dominio (RDAP)."),
+        ("Whois de .es (Red.es)", "https://www.dominios.es/es", "Para .es: titular del dominio (pide resolver un captcha).")
+        if d.endswith(".es") else None,
+        ("crt.sh", f"https://crt.sh/?q=%25.{q}", "Certificados del dominio y sus subdominios."),
+        ("DNSDumpster", "https://dnsdumpster.com/", "Mapa de DNS, subdominios y alojamiento (escribe el dominio)."),
+        ("Wayback Machine", f"https://web.archive.org/web/*/{q}", "Cómo era la web antes: textos, nombres y contactos borrados."),
+        ("urlscan.io", f"https://urlscan.io/search/#domain:{q}", "Capturas y tecnologías de la web vistas por otros."),
+        ("VirusTotal", f"https://www.virustotal.com/gui/domain/{q}/relations", "Subdominios, IP históricas y archivos relacionados."),
+        ("SecurityTrails", f"https://securitytrails.com/domain/{q}/history/a", "Histórico de IP y DNS (con cuenta gratuita)."),
+        ("Google: site:", _g(f"site:{d}"), "Páginas indexadas del dominio (busca «equipo», «contacto», PDF…)."),
+        ("Google: correos", _g(f'"@{d}" -site:{d}'), "Correos del dominio publicados en otras webs."),
+    ]
+    return [{"nombre": e[0], "url": e[1], "nota": e[2]} for e in lista if e]

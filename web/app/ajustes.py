@@ -37,7 +37,8 @@ CONEXIONES = [
              "pasos": ["Crea una cuenta gratuita en hunter.io.",
                        "Ve a «API» en el menú de tu cuenta (hunter.io/api-keys).",
                        "Copia la clave que aparece («API key») y pégala aquí.",
-                       "Sirve para encontrar otros correos de la misma empresa o dominio."],
+                       "Sirve para encontrar otros correos de la misma empresa o dominio. También la usa "
+                       "«Correos y empleados» (búsqueda por dominio) para sacar los correos y el patrón."],
              "enlace": "https://hunter.io/api-keys"},
             {"clave": "H8_EMAILREP", "nombre": "EmailRep", "secreto": True, "gratis": True,
              "pasos": ["Abre emailrep.io/key y rellena el formulario para pedir una clave gratuita.",
@@ -83,11 +84,31 @@ CONEXIONES = [
     },
 ]
 
+CONEXIONES.append({
+    "id": "opencorporates",
+    "nombre": "OpenCorporates · registros mercantiles",
+    "herramienta": "empresa_opencorporates",
+    "resumen": "Opcional. La búsqueda de empresas funciona sin ella (BORME y directorios). Con un token, añade "
+               "los datos y cargos que OpenCorporates tiene de cada empresa.",
+    "campos": [
+        {"clave": "OPENCORPORATES_API_TOKEN", "nombre": "Token de la API de OpenCorporates", "secreto": True,
+         "gratis": True,
+         "pasos": ["Entra en opencorporates.com/api_accounts/new y pide una cuenta de API.",
+                   "Para periodistas, ONG e investigación sin ánimo de lucro hay acceso gratuito («public benefit»); "
+                   "para uso comercial es de pago.",
+                   "Cuando te la aprueben, copia tu «API token» desde tu cuenta y pégalo aquí."],
+         "enlace": "https://opencorporates.com/api_accounts/new"},
+    ],
+})
+
 PREFERENCIAS = [
     {"clave": "MAIGRET_TOP_SITES", "nombre": "Sitios que revisa Maigret", "tipo": "numero", "defecto": "500",
      "min": 50, "max": 3000, "ayuda": "Los más populares primero. Más sitios = más resultados, pero más lento."},
     {"clave": "WMN_NSFW", "nombre": "Incluir sitios para adultos en WhatsMyName", "tipo": "si_no", "defecto": "0",
      "ayuda": "Desactivado por defecto."},
+    {"clave": "CAPTURAS_AUTO", "nombre": "Capturar la página de cada ficha", "tipo": "si_no", "defecto": "1",
+     "ayuda": "Guarda una captura de la página de cada ficha con su fecha y su huella SHA-256 (evidencia). "
+              "Abre cada página desde tu conexión, sin sesión iniciada."},
     {"clave": "REGION_TELEFONO", "nombre": "País por defecto de los teléfonos", "tipo": "texto", "defecto": "ES",
      "ayuda": "Se usa cuando escribes un número sin prefijo internacional (+34…). Código de dos letras: ES, MX, AR…"},
 ]

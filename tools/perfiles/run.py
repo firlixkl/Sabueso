@@ -13,7 +13,7 @@ from urllib.parse import quote, urlparse
 import requests
 
 sys.path.insert(0, "/app")
-from sabueso_out import EMAIL_RE, argumentos, emitir, item, log  # noqa: E402
+from sabueso_out import EMAIL_RE, argumentos, consultada, emitir, item, log, no_consultada  # noqa: E402
 
 H = "Perfiles enlazados"
 tipo, valor = argumentos(["correo", "alias"])
@@ -58,21 +58,33 @@ def pista(tipo_p, v, motivo):
     return {"tipo": tipo_p, "valor": v, "motivo": motivo}
 
 
+def anotar(r, fuente):
+    """Apunta si la fuente respondió (también un «no existe») o si no se pudo consultar."""
+    if r is None:
+        no_consultada(fuente, "no respondió")
+        return False
+    if r.status_code in (403, 429):
+        no_consultada(fuente, "ha limitado las consultas"
+                      + (": añade un token de GitHub en Conexiones" if fuente.startswith("GitHub") else ""))
+        return False
+    if not r.ok and r.status_code not in (404, 410, 422):
+        no_consultada(fuente, f"error HTTP {r.status_code}")
+        return False
+    consultada()
+    return True
+
+
 def aviso_github(r, que):
-    if r is not None and r.status_code in (403, 429):
-        avisos.append(f"GitHub ({que}) ha limitado las consultas: añade un token de GitHub en Conexiones.")
-    elif r is not None and r.status_code not in (200, 404, 422):
-        avisos.append(f"GitHub ({que}) respondió {r.status_code}.")
+    return anotar(r, f"GitHub ({que})")
 
 
 # ---------- Gravatar (por hash del correo o por nombre de usuario) ----------
 def gravatar(identificador, como):
     r = get(f"https://api.gravatar.com/v3/profiles/{quote(identificador)}")
-    if r is None or r.status_code == 404:
-        avisos.append(f"Gravatar: no hay perfil público para {como}.")
+    if not anotar(r, "Gravatar"):
         return
-    if not r.ok:
-        avisos.append(f"Gravatar respondió con error {r.status_code}.")
+    if r.status_code == 404:
+        avisos.append(f"Gravatar: no hay perfil público para {como}.")
         return
     g = r.json()
     perfil = g.get("profile_url") or f"https://gravatar.com/{identificador}"
@@ -112,8 +124,7 @@ def gravatar(identificador, como):
 def duolingo(param, v):
     r = get("https://www.duolingo.com/2017-06-30/users",
             params={param: v, "fields": "users{id,username,name,creationDate,courses{title}}"})
-    if r is None or not r.ok:
-        avisos.append("Duolingo no respondió." if r is None else f"Duolingo respondió {r.status_code}.")
+    if not anotar(r, "Duolingo") or not r.ok:
         return
     for u in (r.json().get("users") or [])[:3]:
         usuario = u.get("username")
@@ -174,13 +185,13 @@ if tipo == "correo":
             info["commits"] += 1
             info["repos"].add((c.get("repository") or {}).get("full_name"))
             info["nombre"] = info["nombre"] or nombre
-    aviso_github(r, "commits")
+    gh_ok = aviso_github(r, "commits")
     r = get("https://api.github.com/search/users", params={"q": f"{correo} in:email"}, headers=GH)
     if r is not None and r.ok:
         for u in r.json().get("items", []):
             logins.setdefault(u["login"], {"url": u.get("html_url"), "commits": 0, "repos": set(),
                                            "nombre": None, "cuenta": True})["perfil"] = True
-    aviso_github(r, "usuarios")
+    gh_ok = aviso_github(r, "usuarios") and gh_ok
     for login, info in logins.items():
         repos = sorted(x for x in info["repos"] if x)
         detalle = []
@@ -202,7 +213,7 @@ if tipo == "correo":
             datos={"sitio": "GitHub", "usuario": login if info["cuenta"] else None, "nombre": info.get("nombre"),
                    "repos": repos},
         ))
-    if not logins:
+    if not logins and gh_ok:
         avisos.append("GitHub: ningún commit ni perfil público con este correo.")
 
 # =====================================================================
@@ -233,6 +244,7 @@ else:
         ))
         r2 = get(f"https://api.github.com/users/{quote(alias)}/events/public", params={"per_page": 100}, headers=GH)
         correos = {}
+        eventos_ok = aviso_github(r2, "commits recientes")
         if r2 is not None and r2.ok:
             for ev in r2.json():
                 for c in ((ev.get("payload") or {}).get("commits") or []):
@@ -252,14 +264,14 @@ else:
                 pistas=[pista("correo", e, "Correo de sus commits en GitHub")],
                 datos={"sitio": "GitHub", "nombre": d["nombre"], "correo": e},
             ))
-        if not correos:
+        if not correos and eventos_ok:
             avisos.append("GitHub: sus commits recientes no muestran ningún correo (o usa el correo privado de GitHub).")
     elif r is not None and r.status_code == 404:
         avisos.append("GitHub: no existe ese usuario.")
 
     # GitLab
     r = get("https://gitlab.com/api/v4/users", params={"username": alias})
-    if r is not None and r.ok and r.json():
+    if anotar(r, "GitLab") and r.ok and r.json():
         u = r.json()[0]
         r3 = get(f"https://gitlab.com/api/v4/users/{u['id']}")
         det = r3.json() if r3 is not None and r3.ok else {}
@@ -287,7 +299,7 @@ else:
     # Keybase: cuentas que el titular ha demostrado que son suyas (pruebas criptográficas)
     r = get("https://keybase.io/_/api/1.0/user/lookup.json",
             params={"usernames": alias, "fields": "proofs_summary,profile"})
-    if r is not None and r.ok and (r.json().get("them") or [None])[0]:
+    if anotar(r, "Keybase") and r.ok and (r.json().get("them") or [None])[0]:
         k = r.json()["them"][0]
         perfil = (k.get("profile") or {})
         url = f"https://keybase.io/{alias}"
