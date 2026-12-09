@@ -3,7 +3,7 @@
 > 🟥🟥🟥 **[[[ 📸 PON AQUÍ UNA FOTO: LOGO O BANNER DE SABUESO ]]]** 🟥🟥🟥
 > Una imagen ancha (por ejemplo 1280×320) con el nombre y la estética de expediente de la web. Opcional, pero queda muy bien arriba del todo.
 
-**Versión 1.0** · Linux (Kali, Debian, Ubuntu) y Windows 10/11 · todo en local, con Docker · licencia GPL v3
+**Versión 1.0** · Linux (Kali, Debian, Ubuntu) y Windows 10/11 · todo en local, con Docker · licencia AGPL v3
 
 Herramienta OSINT local para investigar **personas** (nombre y apellidos, alias, correo, teléfono o imagen) y
 **empresas** (denominación o CIF, y su dominio).
@@ -369,9 +369,10 @@ fecha y si fue nombramiento o cese), `antes_llamada`, `web_de`, `titular_de`, `c
 
 ## Licencia
 
-Sabueso es software libre con licencia **GNU GPL v3** ([LICENSE](LICENSE)): puedes usarlo, estudiarlo, modificarlo y
+Sabueso es software libre con licencia **GNU AGPL v3** ([LICENSE](LICENSE)): puedes usarlo, estudiarlo, modificarlo y
 redistribuirlo como quieras, también con fines comerciales. A cambio, todo lo que distribuyas basado en Sabueso (una
 versión modificada o un programa que lo incluya) tiene que publicarse con la misma licencia y con su código fuente.
+Lo mismo si ofreces una versión modificada como servicio en la red: quien la use tiene derecho a su código fuente.
 
 ## Licencias de terceros
 
