@@ -17,8 +17,10 @@ que solo se enciende mientras busca.
 
 <img width="2559" height="1285" alt="Archivo de casos de Sabueso" src="https://github.com/user-attachments/assets/0dd30274-ed8e-40ba-bfe3-7dd44303456e" />
 
-> 🟦🟦🟦 **[[[ 🎬 PON AQUÍ UN VÍDEO O GIF: DEMO DE 30-60 SEGUNDOS ]]]** 🟦🟦🟦
-> Crear un caso, lanzar una búsqueda (por ejemplo un alias), ver llegar las fichas, sellar una como VÁLIDO, seguir una pista y abrir el grafo. Un GIF o un MP4 arrastrado al editor de GitHub.
+<p align="center">
+  <a href="docs/media/sabueso-demo.mp4"><img src="docs/media/sabueso-demo.gif" alt="Demostración de Sabueso: caso, búsqueda, fichas, pistas y grafo" width="100%"></a>
+</p>
+<p align="center"><sub>Un caso de principio a fin: búsqueda, fichas, pistas y grafo (datos ficticios) · <a href="docs/media/sabueso-demo.mp4">vídeo en alta calidad (MP4)</a></sub></p>
 
 ## Índice
 
@@ -291,8 +293,10 @@ alias, teléfonos, cuentas, dominios, IP, páginas, imágenes, lugares, disposit
 - Filtra por tipos (la infraestructura técnica empieza oculta para no tapar lo demás), busca un dato, reordena,
   encaja todo en pantalla y **exporta el grafo como PNG**.
 
-> 🟦🟦🟦 **[[[ 🎬 PON AQUÍ UN VÍDEO O GIF: EL GRAFO EN MOVIMIENTO ]]]** 🟦🟦🟦
-> Abrir el grafo de un caso, pinchar un dato, «Ver solo sus vecinos» y crear una relación manual con «Vincular con…». De 15 a 30 segundos.
+<p align="center">
+  <a href="docs/media/sabueso-grafo.mp4"><img src="docs/media/sabueso-grafo.gif" alt="El grafo de relaciones de un caso" width="100%"></a>
+</p>
+<p align="center"><sub>El grafo de relaciones: vecinos de un dato y relación manual (datos ficticios) · <a href="docs/media/sabueso-grafo.mp4">vídeo en alta calidad (MP4)</a></sub></p>
 
 ## Cómo está hecho
 
@@ -313,6 +317,7 @@ web/                      FastAPI + interfaz sin dependencias + informe PDF (Wea
 tools/<herramienta>/      Dockerfile + run.py que traduce la salida a fichas
 tools/common/             contrato común: el contenedor imprime una línea @@SABUESO@@{json}
 data/imagenes/            imágenes de las búsquedas por imagen (se sobrescriben al borrarlas)
+docs/media/               vídeos y GIF de este README
 ```
 
 **Datos del grafo.** Las fichas guardan en `datos.entidades` los nodos que encuentran
